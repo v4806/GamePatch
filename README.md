@@ -4,7 +4,7 @@
 
 ## 工作方式
 
-- 启动时读取当前可执行文件名，并从 `Addons\ShieldGameUI-DLSS\profiles` 加载游戏档案。
+- 启动时读取当前可执行文件名，并从 `Addons\ShieldGameUI\profiles` 加载游戏档案。
 - 档案只负责进程匹配和选择 adapter；真正的介入时机由 adapter 实现。
 - `unity_lens_pre_ui`：在 Unity Lens 的 3D 场景 handoff 完成、第一笔 UI overlay 写入之前执行效果。 / `zzz_unity_pre_ui`：识别绝区零的 3D 到 UI 合成目标 handoff，在第一笔 blend UI 前处理 3D 场景。
 - `dlss_ngx_pre_ui`：在非 Unity 游戏的 D3D11 NGX `EvaluateFeature` 成功返回后处理 DLSS 输出。
@@ -26,14 +26,14 @@
 将 Release 构建生成的 `屏蔽UI污染.addon64` 放入 ReShade 的 `Addons` 目录，并将 `profiles` 目录复制为：
 
 ```text
-D:\ReShade Launcher\ReShade\Addons\ShieldGameUI-DLSS\profiles
+D:\ReShade Launcher\ReShade\Addons\ShieldGameUI\profiles
 ```
 
 当前测试路径：
 
 ```text
 D:\ReShade Launcher\ReShade\Addons\屏蔽UI污染.addon64
-D:\ReShade Launcher\ReShade\Addons\ShieldGameUI-DLSS\profiles\azur_promilia.json
+D:\ReShade Launcher\ReShade\Addons\ShieldGameUI\profiles\azur_promilia.json
 ```
 
 修改档案后需要重启游戏。缺少档案或档案无效时，插件会保持停用并写入 ReShade 日志。

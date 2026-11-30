@@ -209,7 +209,7 @@ void GameProfile::Initialize(HMODULE addon_module)
         return;
     }
 
-    const fs::path profile_directory = addon_path.parent_path() / L"ShieldGameUI-DLSS" / L"profiles";
+    const fs::path profile_directory = addon_path.parent_path() / L"ShieldGameUI" / L"profiles";
     const std::string profile_directory_text = wide_to_utf8(profile_directory.wstring());
 
     std::vector<fs::path> profile_files;

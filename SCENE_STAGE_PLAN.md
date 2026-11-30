@@ -6,7 +6,7 @@ Apply ReShade effects to the 3D scene only, before the game composites its UI, w
 
 ## Profile selection
 
-- A profile is a versioned JSON file under `Addons\ShieldGameUI-DLSS\profiles`.
+- A profile is a versioned JSON file under `Addons\ShieldGameUI\profiles`.
 - Profiles match the current process executable name case-insensitively.
 - No match or invalid profile data leaves the add-on inactive, so ReShade uses its native Present path.
 - Profiles select known adapter IDs; arbitrary render-rule DSLs are out of scope.

@@ -2,7 +2,7 @@
 
 每个游戏使用一个 JSON 档案。插件启动时读取当前游戏可执行文件名，并在以下目录查找档案：
 
-`<ReShade Addons>\ShieldGameUI-DLSS\profiles\*.json`
+`<ReShade Addons>\ShieldGameUI\profiles\*.json`
 
 档案只在游戏启动时加载，修改后需要重启游戏。
 
@@ -57,4 +57,4 @@
 1. 复制现有 JSON 并修改 `id`、`display_name` 和 `match.executables`。
 2. 优先复用已有 adapter。
 3. 只有现有 adapter 不适用于该游戏的渲染机制时，才新增 adapter 代码。
-4. 将档案放入 `Addons\ShieldGameUI-DLSS\profiles`，重启游戏并通过 `ui_scene_get_status` 检查 `profile` 字段。
+4. 将档案放入 `Addons\ShieldGameUI\profiles`，重启游戏并通过 `ui_scene_get_status` 检查 `profile` 字段。
