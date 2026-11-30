@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "azur_promilia",
+  "display_name": "蓝色星原：旅谣",
+  "match": {
+    "executables": [
+      "AzurPromilia.exe"
+    ]
+  },
+  "adapters": [
+    "unity_lens_pre_ui"
+  ]
+}

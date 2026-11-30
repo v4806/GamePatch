@@ -16,8 +16,8 @@
     <ProjectGuid>{0DE84E87-DC72-40A6-A1FD-D01E49659B21}</ProjectGuid>
     <RootNamespace>UiDlss</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
-    <ProjectName>屏蔽游戏UI渲染-DLSS</ProjectName>
-    <TargetName>屏蔽游戏UI渲染-DLSS</TargetName>
+    <ProjectName>屏蔽UI污染</ProjectName>
+    <TargetName>屏蔽UI污染</TargetName>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
@@ -52,7 +52,7 @@
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;_DEBUG;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;IMGUI_DISABLE_INCLUDE_IMCONFIG_H;ImTextureID=unsigned long long;_DEBUG;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <AdditionalIncludeDirectories>$(SolutionDir)..\deps\nlohmann_json\single_include;$(SolutionDir)..\deps\minhook\include;$(SolutionDir)..\deps\reshade\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
@@ -74,7 +74,7 @@
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;NDEBUG;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;IMGUI_DISABLE_INCLUDE_IMCONFIG_H;ImTextureID=unsigned long long;NDEBUG;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <AdditionalIncludeDirectories>$(SolutionDir)..\deps\nlohmann_json\single_include;$(SolutionDir)..\deps\minhook\include;$(SolutionDir)..\deps\reshade\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
@@ -94,13 +94,19 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="DlssStage.h" />
+    <ClInclude Include="GameProfile.h" />
     <ClInclude Include="McpApi.h" />
     <ClInclude Include="McpTools.h" />
+    <ClInclude Include="SceneStage.h" />
+    <ClInclude Include="SceneStateTracking.hpp" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="DlssStage.cpp" />
+    <ClCompile Include="GameProfile.cpp" />
     <ClCompile Include="Main.cpp" />
     <ClCompile Include="McpTools.cpp" />
+    <ClCompile Include="SceneStage.cpp" />
+    <ClCompile Include="SceneStateTracking.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets" />

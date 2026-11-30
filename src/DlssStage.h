@@ -14,6 +14,7 @@ namespace DlssStage
         uint64_t dimension_mismatches = 0;
         uint64_t view_failures = 0;
         uint64_t render_calls = 0;
+        uint64_t last_output_resource = 0;
         uint32_t output_width = 0;
         uint32_t output_height = 0;
         uint32_t back_buffer_width = 0;
@@ -21,6 +22,7 @@ namespace DlssStage
     };
 
     void SetRuntime(reshade::api::effect_runtime *runtime);
+    void BeginFrame();
     void TryInstall();
     void Shutdown();
     bool IsHooked();

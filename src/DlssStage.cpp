@@ -1,5 +1,7 @@
 #include "DlssStage.h"
 
+#include "GameProfile.h"
+
 #include <Windows.h>
 #include <d3d11.h>
 #include <MinHook.h>
@@ -65,6 +67,7 @@ namespace
     std::atomic<uint64_t> g_dimension_mismatches { 0 };
     std::atomic<uint64_t> g_view_failures { 0 };
     std::atomic<uint64_t> g_render_count { 0 };
+    std::atomic<uint64_t> g_last_output_resource { 0 };
     std::atomic<uint32_t> g_last_output_width { 0 };
     std::atomic<uint32_t> g_last_output_height { 0 };
     std::atomic<uint32_t> g_last_back_buffer_width { 0 };
@@ -153,6 +156,7 @@ namespace
         ID3D11Resource *depth = read_resource(parameters, "Depth");
         if (output != nullptr)
             ++g_output_present;
+        g_last_output_resource.store(reinterpret_cast<uint64_t>(output), std::memory_order_relaxed);
         if (color == nullptr || output == nullptr || (motion_vectors == nullptr && depth == nullptr))
             return;
         ++g_key_shape_matches;
@@ -179,8 +183,26 @@ namespace
         }
         ++g_size_matches;
 
+        // Unity Lens exposes a later, verifiable pre-UI composite. Defer the
+        // effect there instead of consuming ReShade's frame guard on an NGX
+        // output that may still be overwritten by later scene passes.
+        if (GetModuleHandleW(L"UnityPlayer.dll") != nullptr)
+            return;
+
         if (!render_scene_output(output))
-            ++g_view_failures;
+        {
+            const uint64_t count = g_view_failures.fetch_add(1, std::memory_order_relaxed) + 1;
+            GameProfile::SetFallbackReason("dlss_ngx scene output view/render failed; native Present fallback");
+            if (count == 1 || count % 300 == 0)
+            {
+                const std::string message = "[DLSS Stage] scene output view/render failed; native Present fallback (count=" + std::to_string(count) + ")";
+                reshade::log_message(reshade::log_level::warning, message.c_str());
+            }
+        }
+        else
+        {
+            GameProfile::ClearFallbackReason();
+        }
     }
 
     NgxResult __stdcall evaluate_detour(ID3D11DeviceContext *context, const NgxHandle *handle, const NgxParameter *parameters, NgxProgressCallback callback)
@@ -290,6 +312,11 @@ void DlssStage::SetRuntime(reshade::api::effect_runtime *runtime)
     g_runtime.store(runtime, std::memory_order_release);
 }
 
+void DlssStage::BeginFrame()
+{
+    g_last_output_resource.store(0, std::memory_order_relaxed);
+}
+
 void DlssStage::TryInstall()
 {
     std::lock_guard<std::mutex> lock(g_mutex);
@@ -353,6 +380,7 @@ DlssStage::Stats DlssStage::GetStats()
         g_dimension_mismatches.load(std::memory_order_relaxed),
         g_view_failures.load(std::memory_order_relaxed),
         g_render_count.load(std::memory_order_relaxed),
+        g_last_output_resource.load(std::memory_order_relaxed),
         g_last_output_width.load(std::memory_order_relaxed),
         g_last_output_height.load(std::memory_order_relaxed),
         g_last_back_buffer_width.load(std::memory_order_relaxed),
