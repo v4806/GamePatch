@@ -1,6 +1,7 @@
 # 屏蔽UI污染
 
 这是一个按游戏档案自动切换的 D3D11 ReShade 插件。它只在当前进程命中受支持的游戏档案时启用，并在 UI 合成前把 ReShade 效果应用到 3D 场景。
+
 当前支持游戏：绝区零、蓝色星原
 
 ## 核心思路
@@ -11,12 +12,7 @@
 
 这里的“原样”不是强制使用最终 backbuffer 的格式。如果最终画面是格式 A、3D 合成前是格式 B，就必须直接使用 B 的真实 target/view/context；禁止把 A 强加给 B，也禁止创建 A↔B 的 typed/sRGB 视图、缩放目标、blit 或任何格式转换。
 
-## 禁止事项（硬性）
 
-- 禁止修改或替换 ReShade shader、preset、uniform、效果参数来修补画面。
-- 禁止把未验证的中间离屏目标、目标复制链、格式相同/不同、blend 状态或索引量等单帧启发式，直接当成通用 3D→UI 边界并部署。
-- 只允许在帧数据明确证明“3D 场景已完成、UI 尚未写入”的节点执行效果；无法证明时先保持原行为并继续取证，不能试错式发布。
-- 一旦改动改变了 ReShade 的渲染效果，而不是只改善 UI 处理范围，立即回退。
 
 ## 工作方式
 
@@ -39,24 +35,7 @@
 
 将 Release 构建生成的 `屏蔽UI污染.addon64` 放入 ReShade 的 `Addons` 目录，并将 `profiles` 目录复制为：
 
-```text
-D:\ReShade Launcher\ReShade\Addons\ShieldGameUI\profiles
-```
-
-当前测试路径：
-
-```text
-D:\ReShade Launcher\ReShade\Addons\屏蔽UI污染.addon64
-D:\ReShade Launcher\ReShade\Addons\ShieldGameUI\profiles\azur_promilia.json
-```
-
 修改档案后需要重启游戏。缺少档案或档案无效时，插件会保持停用并写入 ReShade 日志。
-
-蓝色星原当前需要以下深度方向设置：
-
-```ini
-PreprocessorDefinitions=RESHADE_DEPTH_INPUT_IS_UPSIDE_DOWN=0
-```
 
 ## 构建
 
