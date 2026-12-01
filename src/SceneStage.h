@@ -41,7 +41,10 @@ namespace SceneStage
         uint64_t dsv = 0;
         uint64_t pixel_shader = 0;
         uint64_t first_srv = 0;
+        uint32_t first_srv_slot = 0;
         uint64_t srv_resources[MAX_SRVS] = {};
+        uint64_t srv_views[MAX_SRVS] = {};
+        uint32_t srv_slots[MAX_SRVS] = {};
         uint32_t srv_widths[MAX_SRVS] = {};
         uint32_t srv_heights[MAX_SRVS] = {};
         uint32_t srv_formats[MAX_SRVS] = {};

@@ -1,6 +1,5 @@
 #include "McpTools.h"
 
-#include "DlssStage.h"
 #include "GameProfile.h"
 #include "McpApi.h"
 #include "SceneStage.h"
@@ -41,9 +40,19 @@ namespace
         return true;
     }
 
+    std::string mode_name(const GameProfile::State &profile)
+    {
+
+        for (const std::string &adapter : profile.adapters)
+        {
+            if (adapter == "zzz_unity_pre_ui" || adapter == "unity_lens_pre_ui")
+                return adapter;
+        }
+        return "none";
+    }
+
     json status()
     {
-        const DlssStage::Stats stats = DlssStage::GetStats();
         const SceneStage::Stats fallback = SceneStage::GetStats();
         const GameProfile::State profile = GameProfile::GetState();
         json profile_adapters = json::array();
@@ -72,6 +81,7 @@ namespace
         return json {
             { "plugin", "屏蔽UI污染" },
             { "stage", "PROFILED_PRE_UI" },
+            { "mode", mode_name(profile) },
             { "profile", json {
                 { "initialized", profile.initialized },
                 { "active", profile.active },
@@ -83,19 +93,6 @@ namespace
                 { "selection_error", profile.selection_error },
                 { "last_fallback_reason", profile.last_fallback_reason }
             } },
-            { "hooked", DlssStage::IsHooked() },
-            { "render_count", stats.render_calls },
-            { "evaluate_calls", stats.evaluate_calls },
-            { "output_present", stats.output_present },
-            { "key_shape_matches", stats.key_shape_matches },
-            { "size_matches", stats.size_matches },
-            { "dimension_mismatches", stats.dimension_mismatches },
-            { "view_failures", stats.view_failures },
-            { "last_output_resource", stats.last_output_resource },
-            { "output_width", stats.output_width },
-            { "output_height", stats.output_height },
-            { "back_buffer_width", stats.back_buffer_width },
-            { "back_buffer_height", stats.back_buffer_height },
             { "effect_techniques", fallback.effect_techniques },
             { "enabled_techniques", fallback.enabled_techniques },
             { "last_scene_depth", fallback.last_scene_depth },
@@ -124,6 +121,7 @@ namespace
             { "composition_depth_source_view_format", fallback.composition_depth_source_view_format },
             { "composition_depth_target_width", fallback.composition_depth_target_width },
             { "composition_depth_target_height", fallback.composition_depth_target_height },
+
             { "depth_flip_frames", fallback.depth_flip_frames },
             { "depth_flip_failures", fallback.depth_flip_failures },
             { "direct_depth_frames", fallback.direct_depth_frames },
@@ -204,6 +202,8 @@ namespace
                 { "dsv", draw.dsv },
                 { "pixel_shader", draw.pixel_shader },
                 { "first_srv", draw.first_srv },
+                { "first_srv_slot", draw.first_srv_slot },
+                { "srv_slots", draw.srv_slots },
                 { "rt_count", draw.rt_count },
                 { "rt_width", draw.rt_width },
                 { "rt_height", draw.rt_height },

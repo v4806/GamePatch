@@ -26,7 +26,7 @@ namespace McpApi
         if (func == nullptr)
         {
             reshade::log_message(reshade::log_level::warning,
-                "ReShade MCP tool registration is unavailable; the DLSS scene-stage add-on remains active.");
+                "ReShade MCP tool registration is unavailable; the scene-stage add-on remains active.");
             return false;
         }
 

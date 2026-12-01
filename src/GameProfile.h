@@ -11,7 +11,6 @@ namespace GameProfile
     {
         none = 0,
         unity_lens_pre_ui = 1u << 0,
-        dlss_ngx_pre_ui = 1u << 1,
         zzz_unity_pre_ui = 1u << 2
     };
 

@@ -23,6 +23,7 @@ namespace
         std::string display_name;
         std::string path;
         std::vector<std::wstring> executables;
+        bool matches_any_executable = false;
         uint32_t adapters = 0;
         std::vector<std::string> adapter_names;
     };
@@ -76,8 +77,6 @@ namespace
         uint32_t bit = 0;
         if (name == "unity_lens_pre_ui")
             bit = static_cast<uint32_t>(GameProfile::Adapter::unity_lens_pre_ui);
-        else if (name == "dlss_ngx_pre_ui")
-            bit = static_cast<uint32_t>(GameProfile::Adapter::dlss_ngx_pre_ui);
         else if (name == "zzz_unity_pre_ui")
             bit = static_cast<uint32_t>(GameProfile::Adapter::zzz_unity_pre_ui);
         else
@@ -146,7 +145,10 @@ namespace
             const std::wstring executable = utf8_to_wide(entry.get<std::string>());
             if (executable.empty())
                 return invalid_profile(error, "match.executables contains invalid UTF-8: " + profile.id);
-            profile.executables.push_back(executable);
+            if (executable == L"*")
+                profile.matches_any_executable = true;
+            else
+                profile.executables.push_back(executable);
         }
 
         const auto adapters = root.find("adapters");
@@ -270,8 +272,15 @@ void GameProfile::Initialize(HMODULE addon_module)
 
     const std::wstring current_executable = executable_path.filename().wstring();
     const ParsedProfile *selected = nullptr;
+    std::vector<const ParsedProfile *> generic_profiles;
     for (const ParsedProfile &profile : profiles)
     {
+        if (profile.matches_any_executable)
+        {
+            generic_profiles.push_back(&profile);
+            continue;
+        }
+
         const bool matches = std::any_of(profile.executables.begin(), profile.executables.end(),
             [&](const std::wstring &name) { return equals_ci(name, current_executable); });
         if (!matches)
@@ -283,6 +292,17 @@ void GameProfile::Initialize(HMODULE addon_module)
             return;
         }
         selected = &profile;
+    }
+
+    if (selected == nullptr)
+    {
+        if (generic_profiles.size() > 1)
+        {
+            fail_initialization(executable_name, "multiple generic profiles match '*'");
+            return;
+        }
+        if (generic_profiles.size() == 1)
+            selected = generic_profiles.front();
     }
 
     if (selected == nullptr)

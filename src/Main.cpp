@@ -3,7 +3,6 @@
 
 #include <string>
 
-#include "DlssStage.h"
 #include "GameProfile.h"
 #include "McpTools.h"
 #include "SceneStage.h"
@@ -11,7 +10,7 @@
 
 extern "C" __declspec(dllexport) const char *NAME = "屏蔽UI污染";
 extern "C" __declspec(dllexport) const char *DESCRIPTION =
-    "根据游戏档案，在 DLSS 输出或 Unity Lens 的 UI 合成分界之前应用 ReShade 效果，只处理 3D 场景。";
+    "根据游戏档案，在 Unity Lens 或绝区零的 UI 合成分界之前应用 ReShade 效果，只处理 3D 场景。";
 
 namespace
 {
@@ -24,10 +23,6 @@ namespace
         return GameProfile::HasAdapter(GameProfile::Adapter::unity_lens_pre_ui);
     }
 
-    bool uses_dlss_ngx()
-    {
-        return GameProfile::HasAdapter(GameProfile::Adapter::dlss_ngx_pre_ui);
-    }
 
     bool uses_zzz_unity_pre_ui()
     {
@@ -41,22 +36,17 @@ namespace
 
     bool has_active_mode()
     {
-        return uses_unity_lens() || uses_dlss_ngx() || uses_zzz_unity_pre_ui();
+        return uses_unity_lens() || uses_zzz_unity_pre_ui();
     }
 
     void apply_runtime_configuration(reshade::api::effect_runtime *runtime)
     {
         if (runtime == nullptr || !g_enabled || !GameProfile::IsActive())
         {
-            DlssStage::SetRuntime(nullptr);
             SceneStage::SetRuntime(nullptr);
             return;
         }
 
-        if (uses_dlss_ngx())
-            DlssStage::SetRuntime(runtime);
-        else
-            DlssStage::SetRuntime(nullptr);
 
         if (uses_scene_stage())
         {
@@ -84,10 +74,7 @@ namespace
                 return "绝区零 UI 合成前处理 (zzz_unity_pre_ui)";
             if (adapter == "unity_lens_pre_ui")
                 return "Unity Lens UI 合成前处理 (unity_lens_pre_ui)";
-            if (adapter == "dlss_ngx_pre_ui")
-                return "DLSS/NGX 3D 输出处理 (dlss_ngx_pre_ui)";
         }
-
         return "无可用处理模式";
     }
 
@@ -152,7 +139,6 @@ namespace
 
     void on_destroy_effect_runtime(reshade::api::effect_runtime *runtime)
     {
-        DlssStage::SetRuntime(nullptr);
         SceneStage::SetRuntime(nullptr);
         if (g_runtime == runtime)
             g_runtime = nullptr;
@@ -165,12 +151,9 @@ namespace
         if (!g_enabled || !GameProfile::IsActive())
             return;
 
-        if (uses_dlss_ngx())
-            DlssStage::BeginFrame();
         if (uses_scene_stage())
             SceneStage::OnPresent();
-        if (uses_dlss_ngx())
-            DlssStage::TryInstall();
+
     }
 
     void on_effects_reloaded(reshade::api::effect_runtime *runtime)
@@ -242,7 +225,6 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID)
         break;
 
     case DLL_PROCESS_DETACH:
-        DlssStage::Shutdown();
         McpTools::Unregister(module);
 
         reshade::unregister_event<reshade::addon_event::init_effect_runtime>(on_init_effect_runtime);

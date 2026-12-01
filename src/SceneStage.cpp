@@ -1,6 +1,5 @@
 #include "SceneStage.h"
 
-#include "DlssStage.h"
 #include "GameProfile.h"
 
 #include <Windows.h>
@@ -116,12 +115,14 @@ namespace
         bool initialize(ID3D11Device *device);
         void destroy();
         bool draw(ID3D11DeviceContext *context, ID3D11ShaderResourceView *source, ID3D11RenderTargetView *target,
-            uint32_t width, uint32_t height, bool flip_y = false);
+            uint32_t width, uint32_t height, bool flip_y = false, bool preserve_target_state = false);
         bool draw_alpha(ID3D11DeviceContext *context, ID3D11ShaderResourceView *source,
             ID3D11RenderTargetView *target, uint32_t width, uint32_t height);
         bool draw_composition_depth(ID3D11DeviceContext *context, ID3D11ShaderResourceView *depth,
             ID3D11RenderTargetView *target, uint32_t width, uint32_t height,
-            uint32_t index_count, uint32_t instance_count, uint32_t first_index, int32_t vertex_offset, uint32_t first_instance);
+            uint32_t index_count, uint32_t instance_count, uint32_t first_index, int32_t vertex_offset,
+            uint32_t first_instance, bool replay_original_geometry = false);
+
 
     private:
         HMODULE _compiler_module = nullptr;
@@ -181,6 +182,8 @@ namespace
     bool g_pending_scene_direct_target = false;
     bool g_direct_scene_composite_seen = false;
     reshade::api::resource g_zzz_handoff_target {};
+    reshade::api::resource g_zzz_scene_copy_target {};
+    uint64_t g_zzz_scene_copy_depth = 0;
     bool g_skip_current_draw = false;
     bool g_pending_composed_scene_effect = false;
     reshade::api::resource g_pending_composed_scene_target {};
@@ -199,6 +202,7 @@ namespace
     };
 
     std::unordered_map<uint64_t, DepthUsage> g_frame_depth_usage;
+
     uint64_t g_pending_scene_depth_draws = 0;
     uint64_t g_pending_scene_depth_indices = 0;
 
@@ -264,8 +268,8 @@ namespace
         D3D11_PRIMITIVE_TOPOLOGY topology = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
         ID3D11VertexShader *vertex_shader = nullptr;
         ID3D11PixelShader *pixel_shader = nullptr;
-        ID3D11ShaderResourceView *pixel_srv = nullptr;
-        ID3D11SamplerState *pixel_sampler = nullptr;
+        ID3D11ShaderResourceView *pixel_srvs[8] = {};
+        ID3D11SamplerState *pixel_samplers[16] = {};
         ID3D11RasterizerState *rasterizer_state = nullptr;
         UINT viewport_count = 0;
         D3D11_VIEWPORT viewports[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE] = {};
@@ -278,6 +282,12 @@ namespace
         UINT stencil_ref = 0;
         ID3D11RenderTargetView *render_targets[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
         ID3D11DepthStencilView *depth_stencil_view = nullptr;
+        ID3D11Buffer *vertex_buffers[D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT] = {};
+        UINT vertex_strides[D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT] = {};
+        UINT vertex_offsets[D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT] = {};
+        ID3D11Buffer *index_buffer = nullptr;
+        DXGI_FORMAT index_format = DXGI_FORMAT_UNKNOWN;
+        UINT index_offset = 0;
 
         void capture(ID3D11DeviceContext *context)
         {
@@ -287,14 +297,17 @@ namespace
             context->IAGetPrimitiveTopology(&topology);
             context->VSGetShader(&vertex_shader, nullptr, nullptr);
             context->PSGetShader(&pixel_shader, nullptr, nullptr);
-            context->PSGetShaderResources(0, 1, &pixel_srv);
-            context->PSGetSamplers(0, 1, &pixel_sampler);
+            context->PSGetShaderResources(0, 8, pixel_srvs);
+            context->PSGetSamplers(0, 16, pixel_samplers);
             context->RSGetState(&rasterizer_state);
             context->RSGetViewports(&viewport_count, viewports);
             context->RSGetScissorRects(&scissor_count, scissors);
             context->OMGetBlendState(&blend_state, blend_factor, &sample_mask);
             context->OMGetDepthStencilState(&depth_stencil_state, &stencil_ref);
             context->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, render_targets, &depth_stencil_view);
+            context->IAGetVertexBuffers(0, D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT,
+                vertex_buffers, vertex_strides, vertex_offsets);
+            context->IAGetIndexBuffer(&index_buffer, &index_format, &index_offset);
         }
 
         void restore(ID3D11DeviceContext *context)
@@ -304,25 +317,33 @@ namespace
             context->IASetPrimitiveTopology(topology);
             context->VSSetShader(vertex_shader, nullptr, 0);
             context->PSSetShader(pixel_shader, nullptr, 0);
-            context->PSSetShaderResources(0, 1, &pixel_srv);
-            context->PSSetSamplers(0, 1, &pixel_sampler);
+            context->PSSetShaderResources(0, 8, pixel_srvs);
+            context->PSSetSamplers(0, 16, pixel_samplers);
             context->RSSetState(rasterizer_state);
             context->RSSetViewports(viewport_count, viewports);
             context->RSSetScissorRects(scissor_count, scissors);
             context->OMSetBlendState(blend_state, blend_factor, sample_mask);
             context->OMSetDepthStencilState(depth_stencil_state, stencil_ref);
+            context->IASetVertexBuffers(0, D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT,
+                vertex_buffers, vertex_strides, vertex_offsets);
+            context->IASetIndexBuffer(index_buffer, index_format, index_offset);
 
             if (input_layout != nullptr) input_layout->Release();
             if (vertex_shader != nullptr) vertex_shader->Release();
             if (pixel_shader != nullptr) pixel_shader->Release();
-            if (pixel_srv != nullptr) pixel_srv->Release();
-            if (pixel_sampler != nullptr) pixel_sampler->Release();
+            for (ID3D11ShaderResourceView *view : pixel_srvs)
+                if (view != nullptr) view->Release();
+            for (ID3D11SamplerState *sampler : pixel_samplers)
+                if (sampler != nullptr) sampler->Release();
             if (rasterizer_state != nullptr) rasterizer_state->Release();
             if (blend_state != nullptr) blend_state->Release();
             if (depth_stencil_state != nullptr) depth_stencil_state->Release();
             for (ID3D11RenderTargetView *view : render_targets)
                 if (view != nullptr) view->Release();
             if (depth_stencil_view != nullptr) depth_stencil_view->Release();
+            for (ID3D11Buffer *buffer : vertex_buffers)
+                if (buffer != nullptr) buffer->Release();
+            if (index_buffer != nullptr) index_buffer->Release();
         }
     };
 
@@ -480,7 +501,7 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
     }
 
     bool Blitter::draw(ID3D11DeviceContext *context, ID3D11ShaderResourceView *source, ID3D11RenderTargetView *target,
-        uint32_t width, uint32_t height, bool flip_y)
+        uint32_t width, uint32_t height, bool flip_y, bool preserve_target_state)
     {
         if (context == nullptr || source == nullptr || target == nullptr || width == 0 || height == 0)
             return false;
@@ -494,14 +515,17 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context->VSSetShader(_vertex_shader, nullptr, 0);
         context->PSSetShader(flip_y ? _pixel_shader_flip : _pixel_shader, nullptr, 0);
-        context->OMSetRenderTargets(1, &target, nullptr);
+        context->OMSetRenderTargets(1, &target, preserve_target_state ? state.depth_stencil_view : nullptr);
         context->PSSetShaderResources(0, 1, &source);
         context->PSSetSamplers(0, 1, &_sampler);
         context->RSSetState(nullptr);
         context->RSSetViewports(1, &viewport);
         context->RSSetScissorRects(1, &scissor);
-        context->OMSetBlendState(nullptr, nullptr, D3D11_DEFAULT_SAMPLE_MASK);
-        context->OMSetDepthStencilState(nullptr, 0);
+        if (!preserve_target_state)
+        {
+            context->OMSetBlendState(nullptr, nullptr, D3D11_DEFAULT_SAMPLE_MASK);
+            context->OMSetDepthStencilState(nullptr, 0);
+        }
         context->Draw(3, 0);
 
         state.restore(context);
@@ -539,7 +563,8 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
 
     bool Blitter::draw_composition_depth(ID3D11DeviceContext *context, ID3D11ShaderResourceView *depth,
         ID3D11RenderTargetView *target, uint32_t width, uint32_t height,
-        uint32_t index_count, uint32_t instance_count, uint32_t first_index, int32_t vertex_offset, uint32_t first_instance)
+        uint32_t index_count, uint32_t instance_count, uint32_t first_index, int32_t vertex_offset,
+        uint32_t first_instance, bool replay_original_geometry)
     {
         if (context == nullptr || depth == nullptr || target == nullptr || width == 0 || height == 0 ||
             index_count == 0 || instance_count == 0)
@@ -548,25 +573,49 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
         SavedBlitState state;
         state.capture(context);
 
-        if (state.viewport_count == 0)
-        {
-            state.restore(context);
-            return false;
-        }
-
+        const D3D11_VIEWPORT viewport = {
+            0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f
+        };
+        const D3D11_RECT scissor = {
+            0, 0, static_cast<LONG>(width), static_cast<LONG>(height)
+        };
         const FLOAT clear_value[4] = { 0, 0, 0, 0 };
         context->ClearRenderTargetView(target, clear_value);
 
-        // Replay the game's composition draw with its current viewport,
-        // scissor, rasterizer, topology, shaders, and vertex/index buffers.
-        // Only the output target, pixel shader, and sampled resource change.
-        context->PSSetShader(_pixel_shader_composition_depth, nullptr, 0);
-        context->OMSetRenderTargets(1, &target, nullptr);
-        context->PSSetShaderResources(0, 1, &depth);
-        context->PSSetSamplers(0, 1, &_point_sampler);
-        context->OMSetBlendState(nullptr, nullptr, D3D11_DEFAULT_SAMPLE_MASK);
-        context->OMSetDepthStencilState(nullptr, 0);
-        context->DrawIndexedInstanced(index_count, instance_count, first_index, vertex_offset, first_instance);
+        if (replay_original_geometry)
+        {
+            // Original B path: replay the game's composition VS/IA so the
+            // depth proxy is moved into the same final-screen coordinates as
+            // the composed 3D color. Keep the original input layout and VS.
+            context->PSSetShader(_pixel_shader_composition_depth, nullptr, 0);
+            context->OMSetRenderTargets(1, &target, nullptr);
+            context->PSSetShaderResources(0, 1, &depth);
+            context->PSSetSamplers(0, 1, &_point_sampler);
+            context->RSSetState(nullptr);
+            context->RSSetViewports(1, &viewport);
+            context->RSSetScissorRects(1, &scissor);
+            context->OMSetBlendState(nullptr, nullptr, D3D11_DEFAULT_SAMPLE_MASK);
+            context->OMSetDepthStencilState(nullptr, 0);
+            context->DrawIndexedInstanced(index_count, instance_count, first_index, vertex_offset, first_instance);
+        }
+        else
+        {
+            // Scaled A path: source-space color and depth must both be copied
+            // with the same fullscreen mapping.
+            context->IASetInputLayout(nullptr);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context->VSSetShader(_vertex_shader, nullptr, 0);
+            context->PSSetShader(_pixel_shader_composition_depth, nullptr, 0);
+            context->OMSetRenderTargets(1, &target, nullptr);
+            context->PSSetShaderResources(0, 1, &depth);
+            context->PSSetSamplers(0, 1, &_point_sampler);
+            context->RSSetState(nullptr);
+            context->RSSetViewports(1, &viewport);
+            context->RSSetScissorRects(1, &scissor);
+            context->OMSetBlendState(nullptr, nullptr, D3D11_DEFAULT_SAMPLE_MASK);
+            context->OMSetDepthStencilState(nullptr, 0);
+            context->Draw(3, 0);
+        }
 
         state.restore(context);
         return true;
@@ -709,37 +758,32 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
 
         ID3D11ShaderResourceView *srvs[8] = {};
         context->PSGetShaderResources(0, 8, srvs);
-        for (ID3D11ShaderResourceView *srv : srvs)
+        for (uint32_t slot = 0; slot < 8; ++slot)
         {
+            ID3D11ShaderResourceView *srv = srvs[slot];
             if (srv == nullptr)
                 continue;
-            if (draw.srv_count == 0)
+
+            ID3D11Resource *resource = nullptr;
+            srv->GetResource(&resource);
+            if (resource != nullptr)
             {
-                ID3D11Resource *resource = nullptr;
-                srv->GetResource(&resource);
-                if (resource != nullptr)
+                const uint32_t index = draw.srv_count;
+                draw.srv_slots[index] = slot;
+                draw.srv_resources[index] = reinterpret_cast<uint64_t>(resource);
+                draw.srv_views[index] = reinterpret_cast<uint64_t>(srv);
+                get_texture_desc(resource, &draw.srv_widths[index], &draw.srv_heights[index], &draw.srv_formats[index]);
+                if (index == 0)
                 {
-                    draw.first_srv = reinterpret_cast<uint64_t>(resource);
-                    get_texture_desc(resource, &draw.srv_width, &draw.srv_height, &draw.srv_format);
-                    draw.srv_resources[draw.srv_count] = draw.first_srv;
-                    draw.srv_widths[draw.srv_count] = draw.srv_width;
-                    draw.srv_heights[draw.srv_count] = draw.srv_height;
-                    draw.srv_formats[draw.srv_count] = draw.srv_format;
-                    resource->Release();
+                    draw.first_srv = draw.srv_resources[index];
+                    draw.first_srv_slot = slot;
+                    draw.srv_width = draw.srv_widths[index];
+                    draw.srv_height = draw.srv_heights[index];
+                    draw.srv_format = draw.srv_formats[index];
                 }
+                ++draw.srv_count;
+                resource->Release();
             }
-            else
-            {
-                ID3D11Resource *resource = nullptr;
-                srv->GetResource(&resource);
-                if (resource != nullptr)
-                {
-                    draw.srv_resources[draw.srv_count] = reinterpret_cast<uint64_t>(resource);
-                    get_texture_desc(resource, &draw.srv_widths[draw.srv_count], &draw.srv_heights[draw.srv_count], &draw.srv_formats[draw.srv_count]);
-                    resource->Release();
-                }
-            }
-            ++draw.srv_count;
             srv->Release();
         }
 
@@ -1396,7 +1440,7 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
     bool capture_zzz_composition_depth(reshade::api::effect_runtime *runtime, reshade::api::command_list *cmd_list,
         reshade::api::resource scene_depth, uint32_t target_width, uint32_t target_height,
         uint32_t index_count, uint32_t instance_count, uint32_t first_index, int32_t vertex_offset, uint32_t first_instance,
-        uint64_t scene_depth_draws, uint64_t scene_depth_indices)
+        uint64_t scene_depth_draws, uint64_t scene_depth_indices, bool replay_original_geometry = false)
     {
         if (runtime == nullptr || cmd_list == nullptr || runtime->get_device() == nullptr || scene_depth == 0 ||
             target_width == 0 || target_height == 0 || index_count == 0)
@@ -1428,7 +1472,8 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
         if (!g_blitter.draw_composition_depth(native_context,
                 reinterpret_cast<ID3D11ShaderResourceView *>(depth_view.handle),
                 reinterpret_cast<ID3D11RenderTargetView *>(g_composition_depth_target.rtv.handle),
-                target_width, target_height, index_count, instance_count, first_index, vertex_offset, first_instance))
+                target_width, target_height, index_count, instance_count, first_index, vertex_offset, first_instance,
+                replay_original_geometry))
         {
             report_scene_failure(g_blit_draw_failures, "zzz composition depth transform failed; native Present fallback");
             return false;
@@ -1515,7 +1560,12 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
 
     bool process_zzz_handoff(reshade::api::effect_runtime *runtime, reshade::api::command_list *cmd_list,
         reshade::api::resource source, reshade::api::resource target, reshade::api::resource scene_depth,
-        uint64_t scene_depth_draws, uint64_t scene_depth_indices)
+        uint64_t scene_depth_draws, uint64_t scene_depth_indices,
+        bool use_composition_depth = false, bool preserve_target_state = false,
+        bool replay_composition_draw = false, bool indexed_draw = false,
+        uint32_t vertex_count = 0, uint32_t first_vertex = 0,
+        uint32_t index_count = 0, uint32_t first_index = 0, int32_t vertex_offset = 0,
+        uint32_t source_srv_slot = 0, uint64_t source_view_override = 0)
     {
         if (runtime == nullptr || cmd_list == nullptr || runtime->get_device() == nullptr || source == 0 || target == 0)
             return false;
@@ -1528,7 +1578,9 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
             return false;
         const bool flip_y = source_desc.texture.width < target_desc.texture.width;
 
-        const reshade::api::resource_view source_view = get_source_target_view(runtime, cmd_list, source);
+        const reshade::api::resource_view source_view = source_view_override != 0
+            ? reshade::api::resource_view { source_view_override }
+            : get_source_target_view(runtime, cmd_list, source);
         if (source_view == 0)
         {
             report_scene_failure(g_source_view_failures, "zzz source texture view creation failed; native Present fallback");
@@ -1549,6 +1601,14 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
             return false;
         }
 
+        SavedBlitState composition_state;
+        if (replay_composition_draw)
+            composition_state.capture(native_context);
+
+        // Copy the pure 3D source once into the effect target. The game's
+        // composition transform is intentionally not applied here; otherwise
+        // B's crop/scale/V transform would be applied twice (once for the
+        // effect input and once for the final composition).
         if (!g_blitter.draw(native_context, reinterpret_cast<ID3D11ShaderResourceView *>(source_view.handle),
                 reinterpret_cast<ID3D11RenderTargetView *>(g_effect_target.rtv.handle),
                 g_effect_target.width, g_effect_target.height))
@@ -1564,7 +1624,7 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
         target_srv.format = static_cast<uint32_t>(target_desc.texture.format);
         reshade::api::resource_view target_rtv = {};
         reshade::api::resource_view target_rtv_srgb = {};
-        if (!get_scene_target_views(target_srv, &target_rtv, &target_rtv_srgb))
+        if (!replay_composition_draw && !get_scene_target_views(target_srv, &target_rtv, &target_rtv_srgb))
         {
             report_scene_failure(g_fallback_view_failures, "zzz composite target view creation failed; native Present fallback");
             return false;
@@ -1576,11 +1636,27 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
         g_last_scene_depth_draws.store(scene_depth_draws, std::memory_order_relaxed);
         g_last_scene_depth_indices.store(scene_depth_indices, std::memory_order_relaxed);
 
-        const reshade::api::resource_view scene_depth_view =
-            scene_depth != 0 ? get_depth_target_view(scene_depth) : reshade::api::resource_view {};
+        const reshade::api::resource_view scene_depth_view = use_composition_depth
+            ? g_composition_depth_target.srv
+            : (scene_depth != 0 ? get_depth_target_view(scene_depth) : reshade::api::resource_view {});
         g_composition_depth_override_view = scene_depth_view != 0 ? scene_depth_view.handle : 0;
         runtime->render_effects(cmd_list, g_effect_target.rtv, g_effect_target.rtv_srgb);
         g_composition_depth_override_view = 0;
+
+        // ReShade effects may replace the scene alpha (uFakeHDR is known to
+        // write alpha=1). The game's final composition still uses the source
+        // scene alpha, so restore only that channel after the effects; RGB is
+        // left exactly as ReShade produced it.
+        if (replay_composition_draw &&
+            !g_blitter.draw_alpha(native_context,
+                reinterpret_cast<ID3D11ShaderResourceView *>(source_view.handle),
+                reinterpret_cast<ID3D11RenderTargetView *>(g_effect_target.rtv.handle),
+                g_effect_target.width, g_effect_target.height))
+        {
+            report_scene_failure(g_blit_draw_failures, "zzz scene alpha restore failed; native Present fallback");
+            return false;
+        }
+
         if (scene_depth_view != 0)
         {
             const reshade::api::resource_view restore_view = generic_depth != nullptr
@@ -1589,10 +1665,26 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
             runtime->update_texture_bindings("DEPTH", restore_view, restore_view);
         }
 
-        if (!g_blitter.draw(native_context,
+        if (replay_composition_draw)
+        {
+            // Restore the original composition state, then replay the same
+            // vertex/index draw with the effect result in the detected source slot.
+            composition_state.restore(native_context);
+            SavedBlitState final_state;
+            final_state.capture(native_context);
+            ID3D11ShaderResourceView *effect_srv =
+                reinterpret_cast<ID3D11ShaderResourceView *>(g_effect_target.srv.handle);
+            native_context->PSSetShaderResources(source_srv_slot, 1, &effect_srv);
+            if (indexed_draw)
+                native_context->DrawIndexed(index_count, first_index, vertex_offset);
+            else
+                native_context->Draw(vertex_count, first_vertex);
+            final_state.restore(native_context);
+        }
+        else if (!g_blitter.draw(native_context,
                 reinterpret_cast<ID3D11ShaderResourceView *>(g_effect_target.srv.handle),
                 reinterpret_cast<ID3D11RenderTargetView *>(target_rtv_srgb.handle),
-                target_desc.texture.width, target_desc.texture.height, flip_y))
+                target_desc.texture.width, target_desc.texture.height, flip_y, preserve_target_state))
         {
             report_scene_failure(g_blit_failures, "zzz composite target write failed; native Present fallback");
             return false;
@@ -1717,6 +1809,37 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
 
         const SceneStage::TraceDraw draw_state = capture_trace_draw(cmd_list, vertex_count, index_count, 1);
 
+        if (g_boundary_mode.load(std::memory_order_relaxed) == SceneStage::BoundaryMode::zzz_unity_pre_ui &&
+            g_unity_mode.load(std::memory_order_relaxed) &&
+            draw_state.dsv == 0 &&
+            draw_state.index_count == 6 &&
+            !draw_state.blend_enabled &&
+            draw_state.rt_format == DXGI_FORMAT_R8G8B8A8_TYPELESS &&
+            draw_state.srv_format == DXGI_FORMAT_R16G16B16A16_TYPELESS &&
+            draw_state.rt_width == draw_state.srv_width &&
+            draw_state.rt_height == draw_state.srv_height &&
+            draw_state.rt_width > g_back_buffer_width.load(std::memory_order_relaxed) &&
+            draw_state.rt_height > g_back_buffer_height.load(std::memory_order_relaxed))
+        {
+            uint64_t scene_copy_depth = 0;
+            if (const auto depth_it = g_frame_depth_by_rt.find(draw_state.first_srv);
+                depth_it != g_frame_depth_by_rt.end())
+            {
+                scene_copy_depth = depth_it->second;
+            }
+            else if (const auto size_it = g_frame_depth_by_size.find(
+                (static_cast<uint64_t>(draw_state.srv_width) << 32) | draw_state.srv_height);
+                size_it != g_frame_depth_by_size.end())
+            {
+                scene_copy_depth = size_it->second;
+            }
+            if (scene_copy_depth != 0)
+            {
+                g_zzz_scene_copy_target = { draw_state.rt };
+                g_zzz_scene_copy_depth = scene_copy_depth;
+            }
+        }
+
         if (g_pending_composed_scene_effect && !g_fallback_rendered_this_frame &&
             draw_state.rt_count == 1 && draw_state.blend_enabled &&
             draw_state.rt == g_pending_composed_scene_target.handle)
@@ -1743,6 +1866,15 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
         bool attempt_scene_render = false;
         bool scene_depth_flip = false;
         bool attempt_composition_depth_capture = false;
+        bool composition_depth_replay_geometry = false;
+        bool attempt_scaled_scene_consumer = false;
+        reshade::api::resource scaled_scene_source {};
+        reshade::api::resource scaled_scene_target {};
+        reshade::api::resource scaled_scene_depth {};
+        uint32_t scaled_scene_source_slot = 0;
+        uint64_t scaled_scene_source_view = 0;
+        uint64_t scaled_scene_depth_draws = 0;
+        uint64_t scaled_scene_depth_indices = 0;
         uint64_t composition_scene_depth_draws = 0;
         uint64_t composition_scene_depth_indices = 0;
         const bool zzz_mode =
@@ -1791,6 +1923,7 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
                 usage.vertices += vertex_count;
                 usage.indices += index_count;
             }
+
             const auto direct_depth_it = g_frame_depth_usage.find(draw_state.dsv);
             const bool zzz_direct_scene_target =
                 zzz_direct_target_candidate &&
@@ -1853,17 +1986,76 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
                 g_pending_scene_depth != 0 &&
                 draw_state.dsv == g_pending_scene_depth.handle &&
                 !direct_scene_composite_draw;
-            uint64_t offscreen_scene_depth = 0;
-            if (const auto offscreen_depth_by_rt = g_frame_depth_by_rt.find(draw_state.first_srv);
-                offscreen_depth_by_rt != g_frame_depth_by_rt.end())
+            int32_t composition_srv_index = -1;
+            uint64_t composition_srv_area = 0;
+            bool composition_srv_preferred = false;
+
+            // The scene copy target is the exact resource produced by the
+            // 3D-scene-to-color copy earlier in this frame. Prefer that
+            // dependency over a same-sized UI placement SRV.
+            if (g_zzz_scene_copy_target != 0)
             {
-                offscreen_scene_depth = offscreen_depth_by_rt->second;
+                for (uint32_t i = 0; i < draw_state.srv_count; ++i)
+                {
+                    if (draw_state.srv_resources[i] == g_zzz_scene_copy_target.handle)
+                    {
+                        composition_srv_index = static_cast<int32_t>(i);
+                        composition_srv_area =
+                            static_cast<uint64_t>(draw_state.srv_widths[i]) * draw_state.srv_heights[i];
+                        composition_srv_preferred = true;
+                        break;
+                    }
+                }
             }
-            else if (const auto offscreen_depth_by_size = g_frame_depth_by_size.find(
-                (static_cast<uint64_t>(draw_state.srv_width) << 32) | draw_state.srv_height);
-                offscreen_depth_by_size != g_frame_depth_by_size.end())
+
+            if (composition_srv_index < 0)
             {
-                offscreen_scene_depth = offscreen_depth_by_size->second;
+                for (uint32_t i = 0; i < draw_state.srv_count; ++i)
+                {
+                    const uint64_t area = static_cast<uint64_t>(draw_state.srv_widths[i]) * draw_state.srv_heights[i];
+                    if (draw_state.srv_resources[i] == 0 ||
+                        draw_state.srv_widths[i] <= draw_state.rt_width ||
+                        draw_state.srv_heights[i] <= draw_state.rt_height ||
+                        draw_state.srv_formats[i] != draw_state.rt_format)
+                        continue;
+
+                    // Fallback for older layouts: prefer the structural
+                    // non-zero scene slot over a same-sized UI placement.
+                    const bool preferred = draw_state.srv_slots[i] != 0;
+                    if (!composition_srv_preferred && preferred)
+                    {
+                        composition_srv_index = static_cast<int32_t>(i);
+                        composition_srv_area = area;
+                        composition_srv_preferred = true;
+                    }
+                    else if (composition_srv_preferred == preferred && area > composition_srv_area)
+                    {
+                        composition_srv_index = static_cast<int32_t>(i);
+                        composition_srv_area = area;
+                    }
+                }
+            }
+
+            uint64_t offscreen_scene_depth = 0;
+            if (composition_srv_index >= 0 && composition_srv_preferred && g_zzz_scene_copy_depth != 0)
+            {
+                offscreen_scene_depth = g_zzz_scene_copy_depth;
+            }
+            else if (composition_srv_index >= 0)
+            {
+                const uint64_t source = draw_state.srv_resources[composition_srv_index];
+                if (const auto offscreen_depth_by_rt = g_frame_depth_by_rt.find(source);
+                    offscreen_depth_by_rt != g_frame_depth_by_rt.end())
+                {
+                    offscreen_scene_depth = offscreen_depth_by_rt->second;
+                }
+                else if (const auto offscreen_depth_by_size = g_frame_depth_by_size.find(
+                    (static_cast<uint64_t>(draw_state.srv_widths[composition_srv_index]) << 32) |
+                    draw_state.srv_heights[composition_srv_index]);
+                    offscreen_depth_by_size != g_frame_depth_by_size.end())
+                {
+                    offscreen_scene_depth = offscreen_depth_by_size->second;
+                }
             }
 
             if (zzz_scene_handoff)
@@ -1890,16 +2082,35 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
                 draw_state.rt_height == g_back_buffer_height.load(std::memory_order_relaxed) &&
                 draw_state.rt_format == DXGI_FORMAT_R8G8B8A8_TYPELESS &&
                 draw_state.blend_enabled &&
-                draw_state.first_srv != 0 &&
-                draw_state.srv_width > draw_state.rt_width &&
-                draw_state.srv_height > draw_state.rt_height &&
-                draw_state.srv_format == draw_state.rt_format;
+                composition_srv_index >= 0;
+            // ZZZ B-scene only: the game composes an oversized off-screen
+            // 3D source into the final target with its own geometry/UV
+            // transform. This is a B-specific coordinate handoff, not a
+            // generic UI boundary. Keep the source copy separate and replay
+            // the original composition draw only for the final write.
+            const uint64_t composition_source_width = composition_srv_index >= 0
+                ? draw_state.srv_widths[composition_srv_index] : 0;
+            const uint64_t composition_source_height = composition_srv_index >= 0
+                ? draw_state.srv_heights[composition_srv_index] : 0;
+            // The original B path is used when the off-screen 3D image is
+            // substantially larger than the final target and the game's
+            // compositor transform is therefore required for depth too.
+            const bool zzz_b_scene_composite =
+                zzz_composition_draw &&
+                offscreen_scene_depth != 0 &&
+                g_zzz_scene_copy_target != 0 &&
+                composition_srv_preferred &&
+                composition_source_width * 100 >= static_cast<uint64_t>(draw_state.rt_width) * 120 &&
+                composition_source_height * 100 >= static_cast<uint64_t>(draw_state.rt_height) * 120;
             const bool zzz_offscreen_scene_composite =
                 zzz_composition_draw &&
-                offscreen_scene_depth != 0;
+                offscreen_scene_depth != 0 &&
+                g_zzz_scene_copy_target != 0 &&
+                composition_srv_preferred &&
+                !zzz_b_scene_composite;
             const bool ui_overlay_start = unity_lens_ui_overlay_start || zzz_ui_overlay_start || zzz_direct_scene_ready;
 
-            if (zzz_offscreen_scene_composite && !g_fallback_rendered_this_frame)
+            if (zzz_b_scene_composite && !g_fallback_rendered_this_frame)
             {
                 scene_srv.resource = draw_state.rt;
                 scene_depth = { offscreen_scene_depth };
@@ -1914,7 +2125,28 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
                     composition_scene_depth_draws = g_pending_scene_depth_draws;
                     composition_scene_depth_indices = g_pending_scene_depth_indices;
                 }
+                composition_depth_replay_geometry = true;
                 attempt_composition_depth_capture = true;
+            }
+            else if (zzz_offscreen_scene_composite && !g_fallback_rendered_this_frame)
+            {
+                scaled_scene_source = { draw_state.srv_resources[composition_srv_index] };
+                scaled_scene_source_slot = draw_state.srv_slots[composition_srv_index];
+                scaled_scene_source_view = draw_state.srv_views[composition_srv_index];
+                scaled_scene_target = { draw_state.rt };
+                scaled_scene_depth = { offscreen_scene_depth };
+                if (const auto offscreen_usage = g_frame_depth_usage.find(offscreen_scene_depth);
+                    offscreen_usage != g_frame_depth_usage.end())
+                {
+                    scaled_scene_depth_draws = offscreen_usage->second.draws;
+                    scaled_scene_depth_indices = offscreen_usage->second.indices;
+                }
+                else
+                {
+                    scaled_scene_depth_draws = g_pending_scene_depth_draws;
+                    scaled_scene_depth_indices = g_pending_scene_depth_indices;
+                }
+                attempt_scaled_scene_consumer = true;
             }
             else if (ui_overlay_start && !g_fallback_rendered_this_frame)
             {
@@ -1975,6 +2207,7 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
                     else if (const auto size_it = g_frame_depth_by_size.find(
                         (static_cast<uint64_t>(draw_state.srv_width) << 32) | draw_state.srv_height); size_it != g_frame_depth_by_size.end())
                         g_pending_scene_depth = { size_it->second };
+
                 }
             }
             else if (zzz_scene_handoff && !g_fallback_rendered_this_frame)
@@ -1982,8 +2215,31 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
                 // The handoff DSV is a composition depth, not the actual 3D scene
                 // depth. Prefer the off-screen scene depth found from the source
                 // SRV/size; only fall back when no matching scene depth exists.
-                const uint64_t handoff_scene_depth =
-                    offscreen_scene_depth != 0 ? offscreen_scene_depth : draw_state.dsv;
+                uint64_t handoff_scene_depth = offscreen_scene_depth;
+
+                // Generic pre-UI handoffs still need the actual scene depth
+                // even when the composition source format differs from the
+                // final target. A/B scene-copy paths keep their existing
+                // composition-depth decision.
+                if (handoff_scene_depth == 0 &&
+                    g_zzz_scene_copy_target == 0 &&
+                    composition_srv_index < 0)
+                {
+                    if (const auto depth_by_rt = g_frame_depth_by_rt.find(draw_state.first_srv);
+                        depth_by_rt != g_frame_depth_by_rt.end())
+                    {
+                        handoff_scene_depth = depth_by_rt->second;
+                    }
+                    else if (const auto depth_by_size = g_frame_depth_by_size.find(
+                        (static_cast<uint64_t>(draw_state.srv_width) << 32) | draw_state.srv_height);
+                        depth_by_size != g_frame_depth_by_size.end())
+                    {
+                        handoff_scene_depth = depth_by_size->second;
+                    }
+                }
+
+                if (handoff_scene_depth == 0)
+                    handoff_scene_depth = draw_state.dsv;
 
                 g_has_pending_scene_target = true;
                 g_pending_scene_target = { draw_state.rt };
@@ -2004,6 +2260,43 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
                 g_direct_scene_composite_seen = true;
         }
 
+        if (attempt_scaled_scene_consumer)
+        {
+            g_scene_attempted_this_frame = true;
+            g_rendering_scene = true;
+            const bool depth_captured = capture_zzz_composition_depth(runtime, cmd_list, scaled_scene_depth,
+                draw_state.rt_width, draw_state.rt_height,
+                index_count, instance_count, first_index, vertex_offset, first_instance,
+                scaled_scene_depth_draws, scaled_scene_depth_indices);
+
+            bool rendered = false;
+            if (depth_captured)
+            {
+                rendered = process_zzz_handoff(runtime, cmd_list,
+                    scaled_scene_source, scaled_scene_target, scaled_scene_depth,
+                    scaled_scene_depth_draws, scaled_scene_depth_indices, true, true,
+                    true, index_count != 0, vertex_count, index_count == 0 ? first_index : 0,
+                    index_count, first_index, vertex_offset, scaled_scene_source_slot,
+                    scaled_scene_source_view);
+            }
+            g_rendering_scene = false;
+
+            if (rendered)
+            {
+                g_skip_current_draw = true;
+                g_fallback_rendered_this_frame = true;
+                ++g_fallback_renders;
+                ++g_composition_depth_effect_frames;
+                GameProfile::ClearFallbackReason();
+            }
+            else
+            {
+                ++g_composition_depth_failures;
+                g_fallback_rendered_this_frame = true;
+            }
+            return;
+        }
+
         if (attempt_composition_depth_capture)
         {
             g_scene_attempted_this_frame = true;
@@ -2011,7 +2304,7 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
             const bool depth_captured = capture_zzz_composition_depth(runtime, cmd_list, scene_depth,
                 draw_state.rt_width, draw_state.rt_height,
                 index_count, instance_count, first_index, vertex_offset, first_instance,
-                composition_scene_depth_draws, composition_scene_depth_indices);
+                composition_scene_depth_draws, composition_scene_depth_indices, composition_depth_replay_geometry);
             g_rendering_scene = false;
 
             if (depth_captured)
@@ -2189,6 +2482,7 @@ void SceneStage::SetBoundaryMode(BoundaryMode mode)
     g_boundary_mode.store(mode, std::memory_order_release);
 }
 
+
 void SceneStage::SetRuntime(reshade::api::effect_runtime *runtime)
 {
     g_ready.store(false, std::memory_order_release);
@@ -2223,6 +2517,8 @@ void SceneStage::SetRuntime(reshade::api::effect_runtime *runtime)
     g_zzz_two_stage_scene = false;
     g_zzz_first_handoff_target = {};
     g_zzz_first_handoff_depth = {};
+    g_zzz_scene_copy_target = {};
+    g_zzz_scene_copy_depth = 0;
     g_pending_scene_direct_target = false;
     g_direct_scene_composite_seen = false;
     g_zzz_handoff_target = {};
@@ -2297,6 +2593,8 @@ void SceneStage::OnPresent()
         g_pending_scene_direct_target = false;
         g_direct_scene_composite_seen = false;
         g_zzz_handoff_target = {};
+        g_zzz_scene_copy_target = {};
+        g_zzz_scene_copy_depth = 0;
         g_pending_composed_scene_effect = false;
         g_pending_composed_scene_target = {};
         g_composition_depth_override_view = 0;

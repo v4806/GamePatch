@@ -11,7 +11,6 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="DlssStage.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="GameProfile.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="Main.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="McpTools.cpp"><Filter>Source Files</Filter></ClCompile>
@@ -19,7 +18,6 @@
     <ClCompile Include="SceneStateTracking.cpp"><Filter>Source Files</Filter></ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="DlssStage.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="GameProfile.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="McpApi.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="McpTools.h"><Filter>Header Files</Filter></ClInclude>

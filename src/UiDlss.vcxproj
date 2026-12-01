@@ -93,7 +93,6 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClInclude Include="DlssStage.h" />
     <ClInclude Include="GameProfile.h" />
     <ClInclude Include="McpApi.h" />
     <ClInclude Include="McpTools.h" />
@@ -101,7 +100,6 @@
     <ClInclude Include="SceneStateTracking.hpp" />
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="DlssStage.cpp" />
     <ClCompile Include="GameProfile.cpp" />
     <ClCompile Include="Main.cpp" />
     <ClCompile Include="McpTools.cpp" />
