@@ -192,6 +192,13 @@ namespace
     std::unordered_map<uint64_t, uint64_t> g_frame_depth_by_rt;
     std::unordered_map<uint64_t, uint64_t> g_frame_depth_by_size;
 
+    struct DepthSrvView
+    {
+        uint64_t view = 0;
+        uint32_t view_format = 0;
+    };
+    std::unordered_map<uint64_t, DepthSrvView> g_frame_depth_srv_by_size;
+
     struct DepthUsage
     {
         uint32_t width = 0;
@@ -259,6 +266,45 @@ namespace
         {
             const std::string message = std::string("[UI Scene] ") + reason + " (count=" + std::to_string(count) + ")";
             reshade::log_message(reshade::log_level::warning, message.c_str());
+        }
+    }
+
+    bool is_depth_resource_format(uint32_t format)
+    {
+        switch (format)
+        {
+        case DXGI_FORMAT_R32G8X24_TYPELESS:
+        case DXGI_FORMAT_D32_FLOAT_S8X24_UINT:
+        case DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS:
+        case DXGI_FORMAT_X32_TYPELESS_G8X24_UINT:
+        case DXGI_FORMAT_R32_TYPELESS:
+        case DXGI_FORMAT_D32_FLOAT:
+        case DXGI_FORMAT_R24G8_TYPELESS:
+        case DXGI_FORMAT_D24_UNORM_S8_UINT:
+        case DXGI_FORMAT_R24_UNORM_X8_TYPELESS:
+        case DXGI_FORMAT_X24_TYPELESS_G8_UINT:
+        case DXGI_FORMAT_R16_TYPELESS:
+        case DXGI_FORMAT_D16_UNORM:
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    bool is_depth_view_format(uint32_t format)
+    {
+        switch (format)
+        {
+        case DXGI_FORMAT_D32_FLOAT_S8X24_UINT:
+        case DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS:
+        case DXGI_FORMAT_D32_FLOAT:
+        case DXGI_FORMAT_R32_FLOAT:
+        case DXGI_FORMAT_D24_UNORM_S8_UINT:
+        case DXGI_FORMAT_R24_UNORM_X8_TYPELESS:
+        case DXGI_FORMAT_D16_UNORM:
+            return true;
+        default:
+            return false;
         }
     }
 
@@ -773,6 +819,19 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
                 draw.srv_resources[index] = reinterpret_cast<uint64_t>(resource);
                 draw.srv_views[index] = reinterpret_cast<uint64_t>(srv);
                 get_texture_desc(resource, &draw.srv_widths[index], &draw.srv_heights[index], &draw.srv_formats[index]);
+                D3D11_SHADER_RESOURCE_VIEW_DESC view_desc = {};
+                srv->GetDesc(&view_desc);
+                const uint32_t view_format = static_cast<uint32_t>(view_desc.Format);
+                if (is_depth_resource_format(draw.srv_formats[index]) ||
+                    is_depth_view_format(view_format))
+                {
+                    const uint64_t size_key =
+                        (static_cast<uint64_t>(draw.srv_widths[index]) << 32) | draw.srv_heights[index];
+                    std::lock_guard<std::mutex> depth_lock(g_state_mutex);
+                    g_frame_depth_srv_by_size[size_key] = {
+                        draw.srv_views[index], view_format
+                    };
+                }
                 if (index == 0)
                 {
                     draw.first_srv = draw.srv_resources[index];
@@ -1172,6 +1231,36 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
                         static_cast<uint32_t>(device->get_resource_view_desc(generic_depth->selected_shader_resource).format),
                         std::memory_order_relaxed);
                     return generic_depth->selected_shader_resource;
+                }
+            }
+        }
+
+        const uint64_t size_key =
+            (static_cast<uint64_t>(scene_desc.texture.width) << 32) | scene_desc.texture.height;
+        {
+            std::lock_guard<std::mutex> depth_lock(g_state_mutex);
+            if (const auto it = g_frame_depth_srv_by_size.find(size_key);
+                it != g_frame_depth_srv_by_size.end() &&
+                it->second.view != 0 &&
+                is_depth_view_format(it->second.view_format))
+            {
+                const reshade::api::resource_view candidate_view { it->second.view };
+                const reshade::api::resource candidate_resource =
+                    device->get_resource_from_view(candidate_view);
+                if (candidate_resource != 0)
+                {
+                    const reshade::api::resource_desc candidate_desc =
+                        device->get_resource_desc(candidate_resource);
+                    if (candidate_desc.type == reshade::api::resource_type::texture_2d &&
+                        candidate_desc.texture.width == scene_desc.texture.width &&
+                        candidate_desc.texture.height == scene_desc.texture.height)
+                    {
+                        g_composition_depth_source_resource.store(
+                            candidate_resource.handle, std::memory_order_relaxed);
+                        g_composition_depth_source_view_format.store(
+                            it->second.view_format, std::memory_order_relaxed);
+                        return candidate_view;
+                    }
                 }
             }
         }
@@ -2527,6 +2616,7 @@ void SceneStage::SetRuntime(reshade::api::effect_runtime *runtime)
     g_skip_current_draw = false;
     g_frame_depth_by_rt.clear();
     g_frame_depth_by_size.clear();
+    g_frame_depth_srv_by_size.clear();
     g_frame_depth_usage.clear();
     g_pending_scene_depth_draws = 0;
     g_pending_scene_depth_indices = 0;
@@ -2601,6 +2691,7 @@ void SceneStage::OnPresent()
         g_skip_current_draw = false;
             g_frame_depth_by_rt.clear();
         g_frame_depth_by_size.clear();
+        g_frame_depth_srv_by_size.clear();
         g_frame_depth_usage.clear();
         g_pending_scene_depth_draws = 0;
         g_pending_scene_depth_indices = 0;
