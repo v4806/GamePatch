@@ -126,6 +126,8 @@ namespace SceneStage
         uint64_t blit_draw_failures = 0;
         uint64_t scene_effect_begin_calls = 0;
         uint64_t present_effect_begin_calls = 0;
+        uint64_t ui_only_guard_frames = 0;
+        uint64_t square_scene_skip_frames = 0;
         uint64_t composition_depth_captures = 0;
         uint64_t composition_depth_failures = 0;
         uint64_t composition_depth_effect_frames = 0;

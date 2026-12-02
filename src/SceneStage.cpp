@@ -5,10 +5,12 @@
 #include <Windows.h>
 #include <d3d11.h>
 #include <d3dcompiler.h>
+#include <algorithm>
 #include <atomic>
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace
 {
@@ -121,7 +123,7 @@ namespace
         bool draw_composition_depth(ID3D11DeviceContext *context, ID3D11ShaderResourceView *depth,
             ID3D11RenderTargetView *target, uint32_t width, uint32_t height,
             uint32_t index_count, uint32_t instance_count, uint32_t first_index, int32_t vertex_offset,
-            uint32_t first_instance, bool replay_original_geometry = false);
+            uint32_t first_instance, bool replay_original_geometry = false, bool clear_target = true);
 
 
     private:
@@ -168,6 +170,10 @@ namespace
 
     bool g_saw_depth_this_frame = false;
     bool g_fallback_rendered_this_frame = false;
+    std::atomic<bool> g_frame_has_scene_geometry { false };
+    std::atomic<bool> g_frame_has_offscreen_scene_target { false };
+    std::atomic<bool> g_frame_has_non_handoff_scene_geometry { false };
+    std::atomic<bool> g_skip_reshade_for_scene { false };
     bool g_scene_attempted_this_frame = false;
     bool g_has_pending_scene_target = false;
     reshade::api::resource g_pending_scene_target {};
@@ -209,6 +215,20 @@ namespace
     };
 
     std::unordered_map<uint64_t, DepthUsage> g_frame_depth_usage;
+    std::unordered_set<uint64_t> g_frame_processed_scene_sources;
+
+    struct SquareSceneSource
+    {
+        uint64_t resource = 0;
+        uint32_t width = 0;
+        uint32_t height = 0;
+    };
+    std::vector<SquareSceneSource> g_frame_square_scene_sources;
+    bool g_frame_has_square_scene_source = false;
+    bool g_square_scene_batch_active = false;
+    bool g_square_scene_batch_finalized = false;
+    uint32_t g_square_scene_batch_expected = 0;
+    uint32_t g_square_scene_batch_processed = 0;
 
     uint64_t g_pending_scene_depth_draws = 0;
     uint64_t g_pending_scene_depth_indices = 0;
@@ -223,6 +243,8 @@ namespace
     std::atomic<uint64_t> g_blit_draw_failures { 0 };
     std::atomic<uint64_t> g_scene_effect_begin_calls { 0 };
     std::atomic<uint64_t> g_present_effect_begin_calls { 0 };
+    std::atomic<uint64_t> g_ui_only_guard_frames { 0 };
+    std::atomic<uint64_t> g_square_scene_skip_frames { 0 };
 
     std::atomic<uint64_t> g_composition_depth_captures { 0 };
     std::atomic<uint32_t> g_depth_probe_runs { 0 };
@@ -610,7 +632,7 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
     bool Blitter::draw_composition_depth(ID3D11DeviceContext *context, ID3D11ShaderResourceView *depth,
         ID3D11RenderTargetView *target, uint32_t width, uint32_t height,
         uint32_t index_count, uint32_t instance_count, uint32_t first_index, int32_t vertex_offset,
-        uint32_t first_instance, bool replay_original_geometry)
+        uint32_t first_instance, bool replay_original_geometry, bool clear_target)
     {
         if (context == nullptr || depth == nullptr || target == nullptr || width == 0 || height == 0 ||
             index_count == 0 || instance_count == 0)
@@ -625,8 +647,11 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
         const D3D11_RECT scissor = {
             0, 0, static_cast<LONG>(width), static_cast<LONG>(height)
         };
-        const FLOAT clear_value[4] = { 0, 0, 0, 0 };
-        context->ClearRenderTargetView(target, clear_value);
+        if (clear_target)
+        {
+            const FLOAT clear_value[4] = { 0, 0, 0, 0 };
+            context->ClearRenderTargetView(target, clear_value);
+        }
 
         if (replay_original_geometry)
         {
@@ -707,6 +732,77 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
         *width = desc.Width;
         *height = desc.Height;
         *format = static_cast<uint32_t>(desc.Format);
+    }
+
+    std::atomic<uint32_t> g_color_probe_runs { 0 };
+
+    void probe_color_source(ID3D11Device *device, ID3D11DeviceContext *context,
+        reshade::api::resource resource, const char *label)
+    {
+        if (device == nullptr || context == nullptr || resource == 0 ||
+            g_color_probe_runs.fetch_add(1) >= 8)
+            return;
+
+        auto *const texture = reinterpret_cast<ID3D11Texture2D *>(resource.handle);
+        D3D11_TEXTURE2D_DESC desc = {};
+        texture->GetDesc(&desc);
+        if (desc.Format != DXGI_FORMAT_R8G8B8A8_TYPELESS || desc.SampleDesc.Count != 1)
+            return;
+
+        D3D11_TEXTURE2D_DESC staging_desc = desc;
+        staging_desc.Usage = D3D11_USAGE_STAGING;
+        staging_desc.BindFlags = 0;
+        staging_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        staging_desc.MiscFlags = 0;
+        ID3D11Texture2D *staging = nullptr;
+        if (FAILED(device->CreateTexture2D(&staging_desc, nullptr, &staging)))
+            return;
+
+        context->CopyResource(staging, texture);
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        if (FAILED(context->Map(staging, 0, D3D11_MAP_READ, 0, &mapped)))
+        {
+            staging->Release();
+            return;
+        }
+
+        constexpr uint32_t columns = 64;
+        constexpr uint32_t rows = 64;
+        uint64_t rgb_nonzero = 0;
+        uint64_t alpha_nonzero = 0;
+        uint32_t min_x = desc.Width, min_y = desc.Height, max_x = 0, max_y = 0;
+        for (uint32_t row = 0; row < rows; ++row)
+        {
+            const uint32_t py = (row * desc.Height) / rows;
+            const uint8_t *const source_row = static_cast<const uint8_t *>(mapped.pData) + py * mapped.RowPitch;
+            for (uint32_t column = 0; column < columns; ++column)
+            {
+                const uint32_t px = (column * desc.Width) / columns;
+                const uint8_t *const pixel = source_row + px * 4;
+                const bool has_rgb = pixel[0] > 4 || pixel[1] > 4 || pixel[2] > 4;
+                const bool has_alpha = pixel[3] != 0;
+                if (has_rgb)
+                {
+                    ++rgb_nonzero;
+                    min_x = px < min_x ? px : min_x;
+                    min_y = py < min_y ? py : min_y;
+                    max_x = px > max_x ? px : max_x;
+                    max_y = py > max_y ? py : max_y;
+                }
+                if (has_alpha)
+                    ++alpha_nonzero;
+            }
+        }
+
+        context->Unmap(staging, 0);
+        staging->Release();
+
+        const std::string message =
+            "[UI Scene] color probe " + std::string(label) + ": " + std::to_string(desc.Width) + "x" +
+            std::to_string(desc.Height) + " rgb=" + std::to_string(rgb_nonzero) +
+            " alpha=" + std::to_string(alpha_nonzero) + " bbox=" + std::to_string(min_x) + "," +
+            std::to_string(min_y) + "-" + std::to_string(max_x) + "," + std::to_string(max_y) + ".";
+        reshade::log_message(reshade::log_level::info, message.c_str());
     }
 
     SceneStage::TraceDraw capture_trace_draw(reshade::api::command_list *cmd_list, uint32_t vertex_count, uint32_t index_count, uint32_t instance_count)
@@ -1215,26 +1311,6 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
         if (scene_desc.type != reshade::api::resource_type::texture_2d)
             return {};
 
-        GenericDepthData *const generic_depth = get_generic_depth_data(runtime);
-        if (generic_depth != nullptr && generic_depth->selected_shader_resource != 0)
-        {
-            const reshade::api::resource source = device->get_resource_from_view(generic_depth->selected_shader_resource);
-            if (source != 0)
-            {
-                const reshade::api::resource_desc source_desc = device->get_resource_desc(source);
-                if (source_desc.type == reshade::api::resource_type::texture_2d &&
-                    source_desc.texture.width == scene_desc.texture.width &&
-                    source_desc.texture.height == scene_desc.texture.height)
-                {
-                    g_composition_depth_source_resource.store(source.handle, std::memory_order_relaxed);
-                    g_composition_depth_source_view_format.store(
-                        static_cast<uint32_t>(device->get_resource_view_desc(generic_depth->selected_shader_resource).format),
-                        std::memory_order_relaxed);
-                    return generic_depth->selected_shader_resource;
-                }
-            }
-        }
-
         const uint64_t size_key =
             (static_cast<uint64_t>(scene_desc.texture.width) << 32) | scene_desc.texture.height;
         {
@@ -1261,6 +1337,26 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
                             it->second.view_format, std::memory_order_relaxed);
                         return candidate_view;
                     }
+                }
+            }
+        }
+
+        GenericDepthData *const generic_depth = get_generic_depth_data(runtime);
+        if (generic_depth != nullptr && generic_depth->selected_shader_resource != 0)
+        {
+            const reshade::api::resource source = device->get_resource_from_view(generic_depth->selected_shader_resource);
+            if (source != 0)
+            {
+                const reshade::api::resource_desc source_desc = device->get_resource_desc(source);
+                if (source_desc.type == reshade::api::resource_type::texture_2d &&
+                    source_desc.texture.width == scene_desc.texture.width &&
+                    source_desc.texture.height == scene_desc.texture.height)
+                {
+                    g_composition_depth_source_resource.store(source.handle, std::memory_order_relaxed);
+                    g_composition_depth_source_view_format.store(
+                        static_cast<uint32_t>(device->get_resource_view_desc(generic_depth->selected_shader_resource).format),
+                        std::memory_order_relaxed);
+                    return generic_depth->selected_shader_resource;
                 }
             }
         }
@@ -1529,7 +1625,8 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
     bool capture_zzz_composition_depth(reshade::api::effect_runtime *runtime, reshade::api::command_list *cmd_list,
         reshade::api::resource scene_depth, uint32_t target_width, uint32_t target_height,
         uint32_t index_count, uint32_t instance_count, uint32_t first_index, int32_t vertex_offset, uint32_t first_instance,
-        uint64_t scene_depth_draws, uint64_t scene_depth_indices, bool replay_original_geometry = false)
+        uint64_t scene_depth_draws, uint64_t scene_depth_indices, bool replay_original_geometry = false,
+        bool clear_target = true)
     {
         if (runtime == nullptr || cmd_list == nullptr || runtime->get_device() == nullptr || scene_depth == 0 ||
             target_width == 0 || target_height == 0 || index_count == 0)
@@ -1562,7 +1659,7 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
                 reinterpret_cast<ID3D11ShaderResourceView *>(depth_view.handle),
                 reinterpret_cast<ID3D11RenderTargetView *>(g_composition_depth_target.rtv.handle),
                 target_width, target_height, index_count, instance_count, first_index, vertex_offset, first_instance,
-                replay_original_geometry))
+                replay_original_geometry, clear_target))
         {
             report_scene_failure(g_blit_draw_failures, "zzz composition depth transform failed; native Present fallback");
             return false;
@@ -1892,11 +1989,68 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
         ++g_draw_calls;
         g_skip_current_draw = false;
 
+        if (g_skip_reshade_for_scene.load(std::memory_order_acquire))
+            return;
+
         reshade::api::effect_runtime *runtime = g_runtime.load(std::memory_order_acquire);
         if (!g_ready.load(std::memory_order_acquire) || cmd_list == nullptr || runtime == nullptr || g_rendering_scene)
             return;
 
         const SceneStage::TraceDraw draw_state = capture_trace_draw(cmd_list, vertex_count, index_count, 1);
+
+        const uint32_t back_buffer_width = g_back_buffer_width.load(std::memory_order_relaxed);
+        const uint32_t back_buffer_height = g_back_buffer_height.load(std::memory_order_relaxed);
+
+        // A full-size non-blended copy can be a UI handoff as well as a scene
+        // handoff. Identify it by resource relationships, never by screen
+        // resolution or a source-count threshold.
+        const bool full_size_copy_handoff =
+            g_boundary_mode.load(std::memory_order_relaxed) == SceneStage::BoundaryMode::zzz_unity_pre_ui &&
+            g_unity_mode.load(std::memory_order_relaxed) &&
+            draw_state.rt_count == 1 &&
+            draw_state.dsv != 0 &&
+            draw_state.dsv_width == draw_state.rt_width &&
+            draw_state.dsv_height == draw_state.rt_height &&
+            draw_state.index_count == 6 &&
+            !draw_state.blend_enabled &&
+            draw_state.rt_format == DXGI_FORMAT_R8G8B8A8_TYPELESS &&
+            draw_state.srv_width == draw_state.rt_width &&
+            draw_state.srv_height == draw_state.rt_height &&
+            draw_state.srv_format == draw_state.rt_format;
+
+        const bool scene_geometry_signal =
+            draw_state.dsv != 0 &&
+            draw_state.rt_count == 1 &&
+            draw_state.rt_width >= 320 &&
+            draw_state.rt_height >= 180 &&
+            (vertex_count > 8 || index_count > 12) &&
+            (!draw_state.blend_enabled ||
+                draw_state.rt_width != back_buffer_width ||
+                draw_state.rt_height != back_buffer_height);
+        if (scene_geometry_signal)
+        {
+            g_frame_has_scene_geometry.store(true, std::memory_order_release);
+            if (!full_size_copy_handoff)
+                g_frame_has_non_handoff_scene_geometry.store(true, std::memory_order_release);
+        }
+        if (draw_state.dsv != 0 &&
+            (draw_state.rt_width != back_buffer_width || draw_state.rt_height != back_buffer_height))
+        {
+            g_frame_has_offscreen_scene_target.store(true, std::memory_order_release);
+        }
+
+        // This is the current UI-only composition shape: the final UI image
+        // is copied full-size into the final target, with no offscreen 3D
+        // target and no non-handoff 3D geometry in the frame.
+        if (full_size_copy_handoff &&
+            g_frame_square_scene_sources.empty() &&
+            !g_frame_has_offscreen_scene_target.load(std::memory_order_acquire) &&
+            !g_frame_has_non_handoff_scene_geometry.load(std::memory_order_acquire))
+        {
+            g_skip_reshade_for_scene.store(true, std::memory_order_release);
+            ++g_ui_only_guard_frames;
+            return;
+        }
 
         if (g_boundary_mode.load(std::memory_order_relaxed) == SceneStage::BoundaryMode::zzz_unity_pre_ui &&
             g_unity_mode.load(std::memory_order_relaxed) &&
@@ -1957,6 +2111,8 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
         bool attempt_composition_depth_capture = false;
         bool composition_depth_replay_geometry = false;
         bool attempt_scaled_scene_consumer = false;
+        bool attempt_square_scene_batch = false;
+        bool finalize_square_scene_batch = false;
         reshade::api::resource scaled_scene_source {};
         reshade::api::resource scaled_scene_target {};
         reshade::api::resource scaled_scene_depth {};
@@ -2011,6 +2167,73 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
                 usage.draws++;
                 usage.vertices += vertex_count;
                 usage.indices += index_count;
+            }
+
+            const bool square_scene_source_copy =
+                zzz_mode &&
+                draw_state.rt_count == 1 &&
+                draw_state.dsv == 0 &&
+                draw_state.index_count == 6 &&
+                !draw_state.blend_enabled &&
+                draw_state.rt_format == DXGI_FORMAT_R8G8B8A8_TYPELESS &&
+                draw_state.srv_width == draw_state.srv_height &&
+                draw_state.rt_width == draw_state.srv_width &&
+                draw_state.rt_height == draw_state.srv_height &&
+                draw_state.srv_format == DXGI_FORMAT_R16G16B16A16_TYPELESS;
+            if (square_scene_source_copy)
+            {
+                g_frame_has_square_scene_source = true;
+                const bool already_recorded = std::any_of(
+                    g_frame_square_scene_sources.begin(), g_frame_square_scene_sources.end(),
+                    [&](const SquareSceneSource &source) { return source.resource == draw_state.rt; });
+                if (!already_recorded)
+                {
+                    g_frame_square_scene_sources.push_back({
+                        draw_state.rt, draw_state.rt_width, draw_state.rt_height
+                    });
+                }
+            }
+
+            // This square multi-source scene is handled by the game itself.
+            // Sources can be opened or closed independently, so the scene
+            // identity is the observed source resource plus its matching
+            // depth-backed composition draw. No screen-resolution comparison
+            // is used here; the active target follows the game resolution.
+            bool square_scene_composition = false;
+            if (!g_frame_square_scene_sources.empty() &&
+                draw_state.rt_count == 1 &&
+                draw_state.dsv != 0 &&
+                draw_state.dsv_width == draw_state.rt_width &&
+                draw_state.dsv_height == draw_state.rt_height &&
+                draw_state.rt_format == DXGI_FORMAT_R8G8B8A8_TYPELESS &&
+                draw_state.blend_enabled &&
+                draw_state.index_count == 6)
+            {
+                for (uint32_t index = 0; index < draw_state.srv_count; ++index)
+                {
+                    if (draw_state.srv_resources[index] == 0 ||
+                        draw_state.srv_slots[index] != draw_state.first_srv_slot ||
+                        draw_state.srv_formats[index] != draw_state.rt_format)
+                        continue;
+
+                    const bool matches_scene_source = std::any_of(
+                        g_frame_square_scene_sources.begin(), g_frame_square_scene_sources.end(),
+                        [&](const SquareSceneSource &source) {
+                            return source.resource == draw_state.srv_resources[index] &&
+                                source.width == draw_state.srv_widths[index] &&
+                                source.height == draw_state.srv_heights[index];
+                        });
+                    if (matches_scene_source)
+                    {
+                        square_scene_composition = true;
+                        break;
+                    }
+                }
+            }
+            if (square_scene_composition)
+            {
+                g_skip_reshade_for_scene.store(true, std::memory_order_release);
+                return;
             }
 
             const auto direct_depth_it = g_frame_depth_usage.find(draw_state.dsv);
@@ -2125,6 +2348,69 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
                 }
             }
 
+            int32_t short_composition_srv_index = -1;
+            if (composition_srv_index < 0)
+            {
+                for (uint32_t i = 0; i < draw_state.srv_count; ++i)
+                {
+                    if (draw_state.srv_resources[i] == 0 ||
+                        draw_state.srv_slots[i] != draw_state.first_srv_slot ||
+                        draw_state.srv_formats[i] != draw_state.rt_format ||
+                        draw_state.srv_widths[i] != draw_state.rt_width ||
+                        draw_state.srv_heights[i] + 1 != draw_state.rt_height)
+                        continue;
+
+                    short_composition_srv_index = static_cast<int32_t>(i);
+                    break;
+                }
+            }
+
+            int32_t square_composition_srv_index = -1;
+            uint64_t square_scene_depth = 0;
+            uint64_t square_scene_usage_score = 0;
+            if (composition_srv_index < 0 && short_composition_srv_index < 0)
+            {
+                for (uint32_t i = 0; i < draw_state.srv_count; ++i)
+                {
+                    if (draw_state.srv_resources[i] == 0 ||
+                        draw_state.srv_slots[i] != draw_state.first_srv_slot ||
+                        draw_state.srv_formats[i] != draw_state.rt_format ||
+                        draw_state.srv_widths[i] >= draw_state.rt_width ||
+                        draw_state.srv_heights[i] <= draw_state.rt_height ||
+                        draw_state.srv_widths[i] != draw_state.srv_heights[i])
+                        continue;
+
+                    // Square off-screen scene images are composed into the
+                    // final target through a full-screen draw, with the scene
+                    // depth still associated by resource size. Some screens
+                    // have multiple square sources; choose the depth backed by
+                    // the largest geometry batch so a background layer does not
+                    // hide the detailed 3D model layer.
+                    uint64_t candidate_depth = 0;
+                    uint64_t candidate_score = 0;
+                    for (const auto &[depth, usage] : g_frame_depth_usage)
+                    {
+                        if (usage.width != draw_state.srv_widths[i] ||
+                            usage.height != draw_state.srv_heights[i])
+                            continue;
+                        const uint64_t score = usage.indices + usage.vertices;
+                        if (score > candidate_score)
+                        {
+                            candidate_depth = depth;
+                            candidate_score = score;
+                        }
+                    }
+
+                    if (candidate_depth != 0 && candidate_score >= 512 &&
+                        candidate_score > square_scene_usage_score)
+                    {
+                        square_composition_srv_index = static_cast<int32_t>(i);
+                        square_scene_depth = candidate_depth;
+                        square_scene_usage_score = candidate_score;
+                    }
+                }
+            }
+
             uint64_t offscreen_scene_depth = 0;
             if (composition_srv_index >= 0 && composition_srv_preferred && g_zzz_scene_copy_depth != 0)
             {
@@ -2147,8 +2433,27 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
                 }
             }
 
+            uint64_t short_scene_depth = 0;
+            if (short_composition_srv_index >= 0)
+            {
+                const uint64_t source = draw_state.srv_resources[short_composition_srv_index];
+                if (const auto depth_by_rt = g_frame_depth_by_rt.find(source);
+                    depth_by_rt != g_frame_depth_by_rt.end())
+                {
+                    short_scene_depth = depth_by_rt->second;
+                }
+                else if (const auto depth_by_size = g_frame_depth_by_size.find(
+                    (static_cast<uint64_t>(draw_state.srv_widths[short_composition_srv_index]) << 32) |
+                    draw_state.srv_heights[short_composition_srv_index]);
+                    depth_by_size != g_frame_depth_by_size.end())
+                {
+                    short_scene_depth = depth_by_size->second;
+                }
+            }
+
             if (zzz_scene_handoff)
             {
+                g_frame_has_scene_geometry.store(true, std::memory_order_release);
                 if (!g_zzz_handoff_seen_this_frame)
                 {
                     g_zzz_handoff_seen_this_frame = true;
@@ -2184,6 +2489,37 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
             // The original B path is used when the off-screen 3D image is
             // substantially larger than the final target and the game's
             // compositor transform is therefore required for depth too.
+            const bool zzz_short_scene_composite =
+                zzz_mode &&
+                g_unity_mode.load(std::memory_order_relaxed) &&
+                draw_state.rt_count == 1 &&
+                draw_state.dsv != 0 &&
+                draw_state.rt_width == g_back_buffer_width.load(std::memory_order_relaxed) &&
+                draw_state.rt_height == g_back_buffer_height.load(std::memory_order_relaxed) &&
+                draw_state.rt_format == DXGI_FORMAT_R8G8B8A8_TYPELESS &&
+                draw_state.blend_enabled &&
+                draw_state.index_count == 6 &&
+                short_composition_srv_index >= 0 &&
+                short_scene_depth != 0;
+            const bool zzz_square_scene_composite =
+                zzz_mode &&
+                g_unity_mode.load(std::memory_order_relaxed) &&
+                draw_state.rt_count == 1 &&
+                draw_state.dsv != 0 &&
+                draw_state.rt_width == g_back_buffer_width.load(std::memory_order_relaxed) &&
+                draw_state.rt_height == g_back_buffer_height.load(std::memory_order_relaxed) &&
+                draw_state.rt_format == DXGI_FORMAT_R8G8B8A8_TYPELESS &&
+                draw_state.blend_enabled &&
+                draw_state.index_count == 6 &&
+                square_composition_srv_index >= 0 &&
+                square_scene_depth != 0 &&
+                g_frame_processed_scene_sources.find(
+                    draw_state.srv_resources[square_composition_srv_index]) ==
+                    g_frame_processed_scene_sources.end();
+            if (zzz_composition_draw || short_composition_srv_index >= 0 ||
+                square_composition_srv_index >= 0)
+                g_frame_has_scene_geometry.store(true, std::memory_order_release);
+
             const bool zzz_b_scene_composite =
                 zzz_composition_draw &&
                 offscreen_scene_depth != 0 &&
@@ -2197,9 +2533,89 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
                 g_zzz_scene_copy_target != 0 &&
                 composition_srv_preferred &&
                 !zzz_b_scene_composite;
-            const bool ui_overlay_start = unity_lens_ui_overlay_start || zzz_ui_overlay_start || zzz_direct_scene_ready;
+            const bool ui_overlay_start =
+                !g_frame_has_square_scene_source &&
+                (unity_lens_ui_overlay_start || zzz_ui_overlay_start || zzz_direct_scene_ready);
 
-            if (zzz_b_scene_composite && !g_fallback_rendered_this_frame)
+            if (zzz_short_scene_composite && !g_fallback_rendered_this_frame)
+            {
+                scaled_scene_source = { draw_state.srv_resources[short_composition_srv_index] };
+                scaled_scene_source_slot = draw_state.srv_slots[short_composition_srv_index];
+                scaled_scene_source_view = draw_state.srv_views[short_composition_srv_index];
+                scaled_scene_target = { draw_state.rt };
+                scaled_scene_depth = { short_scene_depth };
+                if (const auto short_usage = g_frame_depth_usage.find(short_scene_depth);
+                    short_usage != g_frame_depth_usage.end())
+                {
+                    scaled_scene_depth_draws = short_usage->second.draws;
+                    scaled_scene_depth_indices = short_usage->second.indices;
+                }
+                else
+                {
+                    scaled_scene_depth_draws = g_pending_scene_depth_draws;
+                    scaled_scene_depth_indices = g_pending_scene_depth_indices;
+                }
+                attempt_scaled_scene_consumer = true;
+            }
+            else if (zzz_square_scene_composite)
+            {
+                const uint64_t square_source = draw_state.srv_resources[square_composition_srv_index];
+                const bool source_is_recorded = std::any_of(
+                    g_frame_square_scene_sources.begin(), g_frame_square_scene_sources.end(),
+                    [&](const SquareSceneSource &source) { return source.resource == square_source; });
+                if (source_is_recorded && g_frame_square_scene_sources.size() > 1 &&
+                    !g_square_scene_batch_finalized)
+                {
+                    if (!g_square_scene_batch_active)
+                    {
+                        g_square_scene_batch_active = true;
+                        g_square_scene_batch_expected =
+                            static_cast<uint32_t>(g_frame_square_scene_sources.size());
+                        g_square_scene_batch_processed = 0;
+                    }
+                    ++g_square_scene_batch_processed;
+                    finalize_square_scene_batch =
+                        g_square_scene_batch_processed >= g_square_scene_batch_expected;
+                    scaled_scene_source = { square_source };
+                    scaled_scene_source_slot = draw_state.srv_slots[square_composition_srv_index];
+                    scaled_scene_source_view = draw_state.srv_views[square_composition_srv_index];
+                    scaled_scene_target = { draw_state.rt };
+                    scaled_scene_depth = { square_scene_depth };
+                    if (const auto scene_usage = g_frame_depth_usage.find(square_scene_depth);
+                        scene_usage != g_frame_depth_usage.end())
+                    {
+                        scaled_scene_depth_draws = scene_usage->second.draws;
+                        scaled_scene_depth_indices = scene_usage->second.indices;
+                    }
+                    else
+                    {
+                        scaled_scene_depth_draws = g_pending_scene_depth_draws;
+                        scaled_scene_depth_indices = g_pending_scene_depth_indices;
+                    }
+                    attempt_square_scene_batch = true;
+                }
+                else if (!g_square_scene_batch_finalized)
+                {
+                    scaled_scene_source = { square_source };
+                    scaled_scene_source_slot = draw_state.srv_slots[square_composition_srv_index];
+                    scaled_scene_source_view = draw_state.srv_views[square_composition_srv_index];
+                    scaled_scene_target = { draw_state.rt };
+                    scaled_scene_depth = { square_scene_depth };
+                    if (const auto scene_usage = g_frame_depth_usage.find(square_scene_depth);
+                        scene_usage != g_frame_depth_usage.end())
+                    {
+                        scaled_scene_depth_draws = scene_usage->second.draws;
+                        scaled_scene_depth_indices = scene_usage->second.indices;
+                    }
+                    else
+                    {
+                        scaled_scene_depth_draws = g_pending_scene_depth_draws;
+                        scaled_scene_depth_indices = g_pending_scene_depth_indices;
+                    }
+                    attempt_scaled_scene_consumer = true;
+                }
+            }
+            else if (zzz_b_scene_composite && !g_fallback_rendered_this_frame)
             {
                 scene_srv.resource = draw_state.rt;
                 scene_depth = { offscreen_scene_depth };
@@ -2349,6 +2765,94 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
                 g_direct_scene_composite_seen = true;
         }
 
+        if (attempt_square_scene_batch)
+        {
+            auto *const native_device = reinterpret_cast<ID3D11Device *>(runtime->get_device()->get_native());
+            auto *const native_context = reinterpret_cast<ID3D11DeviceContext *>(cmd_list->get_native());
+            const reshade::api::resource_desc target_desc =
+                runtime->get_device()->get_resource_desc(scaled_scene_target);
+            const bool first_batch_source = g_square_scene_batch_processed == 1;
+
+            if (native_device == nullptr || native_context == nullptr ||
+                target_desc.type != reshade::api::resource_type::texture_2d ||
+                !ensure_effect_target(runtime, target_desc.texture.width, target_desc.texture.height,
+                    target_desc.texture.format))
+            {
+                report_scene_failure(g_effect_target_failures,
+                    "zzz square scene batch target creation failed; native Present fallback");
+                return;
+            }
+
+            SavedBlitState source_state;
+            source_state.capture(native_context);
+            ID3D11RenderTargetView *const effect_rtv =
+                reinterpret_cast<ID3D11RenderTargetView *>(g_effect_target.rtv.handle);
+            if (first_batch_source)
+            {
+                const FLOAT clear_value[4] = { 0, 0, 0, 0 };
+                native_context->ClearRenderTargetView(effect_rtv, clear_value);
+            }
+            native_context->OMSetRenderTargets(1, &effect_rtv, nullptr);
+            native_context->OMSetDepthStencilState(nullptr, 0);
+            ID3D11ShaderResourceView *const source_srv =
+                reinterpret_cast<ID3D11ShaderResourceView *>(scaled_scene_source_view);
+            native_context->PSSetShaderResources(scaled_scene_source_slot, 1, &source_srv);
+            if (index_count != 0)
+                native_context->DrawIndexed(index_count, first_index, vertex_offset);
+            else
+                native_context->Draw(vertex_count, first_index);
+            source_state.restore(native_context);
+
+            const bool depth_captured = capture_zzz_composition_depth(runtime, cmd_list,
+                scaled_scene_depth, target_desc.texture.width, target_desc.texture.height,
+                index_count, instance_count, first_index, vertex_offset, first_instance,
+                scaled_scene_depth_draws, scaled_scene_depth_indices, true, first_batch_source);
+            if (!depth_captured)
+            {
+                ++g_composition_depth_failures;
+                return;
+            }
+
+            if (!finalize_square_scene_batch)
+                return;
+
+            g_square_scene_batch_finalized = true;
+            g_scene_attempted_this_frame = true;
+            g_rendering_scene = true;
+            g_composition_depth_override_view = g_composition_depth_target.srv.handle;
+            runtime->render_effects(cmd_list, g_effect_target.rtv, g_effect_target.rtv_srgb);
+            g_composition_depth_override_view = 0;
+            g_rendering_scene = false;
+
+            GenericDepthData *const generic_depth = get_generic_depth_data(runtime);
+            const reshade::api::resource_view restore_view = generic_depth != nullptr
+                ? generic_depth->selected_shader_resource
+                : reshade::api::resource_view {};
+            runtime->update_texture_bindings("DEPTH", restore_view, restore_view);
+
+            SavedBlitState output_state;
+            output_state.capture(native_context);
+            native_context->OMSetDepthStencilState(nullptr, 0);
+            const bool output_ok = g_blitter.draw(native_context,
+                reinterpret_cast<ID3D11ShaderResourceView *>(g_effect_target.srv.handle),
+                output_state.render_targets[0], target_desc.texture.width, target_desc.texture.height,
+                false, true);
+            output_state.restore(native_context);
+            if (!output_ok)
+            {
+                report_scene_failure(g_blit_draw_failures, "zzz square scene batch output failed; native Present fallback");
+                return;
+            }
+
+            g_skip_current_draw = true;
+            g_fallback_rendered_this_frame = true;
+            ++g_fallback_renders;
+            ++g_scaled_effect_frames;
+            ++g_composition_depth_effect_frames;
+            GameProfile::ClearFallbackReason();
+            return;
+        }
+
         if (attempt_scaled_scene_consumer)
         {
             g_scene_attempted_this_frame = true;
@@ -2372,6 +2876,10 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
 
             if (rendered)
             {
+                {
+                    std::lock_guard<std::mutex> state_lock(g_state_mutex);
+                    g_frame_processed_scene_sources.insert(scaled_scene_source.handle);
+                }
                 g_skip_current_draw = true;
                 g_fallback_rendered_this_frame = true;
                 ++g_fallback_renders;
@@ -2617,7 +3125,18 @@ void SceneStage::SetRuntime(reshade::api::effect_runtime *runtime)
     g_frame_depth_by_rt.clear();
     g_frame_depth_by_size.clear();
     g_frame_depth_srv_by_size.clear();
+    g_frame_has_scene_geometry.store(false, std::memory_order_release);
+    g_frame_has_offscreen_scene_target.store(false, std::memory_order_release);
+    g_frame_has_non_handoff_scene_geometry.store(false, std::memory_order_release);
+    g_skip_reshade_for_scene.store(false, std::memory_order_release);
     g_frame_depth_usage.clear();
+    g_frame_processed_scene_sources.clear();
+    g_frame_square_scene_sources.clear();
+    g_frame_has_square_scene_source = false;
+    g_square_scene_batch_active = false;
+    g_square_scene_batch_finalized = false;
+    g_square_scene_batch_expected = 0;
+    g_square_scene_batch_processed = 0;
     g_pending_scene_depth_draws = 0;
     g_pending_scene_depth_indices = 0;
 }
@@ -2663,10 +3182,17 @@ void SceneStage::OnPresent()
     }
 
     bool attempted_scene_render = false;
+    bool frame_has_scene_geometry = false;
+    bool skip_reshade_for_scene = false;
 
     {
         std::lock_guard<std::mutex> lock(g_state_mutex);
         attempted_scene_render = g_scene_attempted_this_frame;
+        frame_has_scene_geometry = g_frame_has_scene_geometry.load(std::memory_order_acquire);
+        g_frame_has_scene_geometry.store(false, std::memory_order_release);
+        g_frame_has_offscreen_scene_target.store(false, std::memory_order_release);
+        g_frame_has_non_handoff_scene_geometry.store(false, std::memory_order_release);
+        skip_reshade_for_scene = g_skip_reshade_for_scene.exchange(false, std::memory_order_acq_rel);
         g_zzz_two_stage_scene = g_zzz_second_handoff_seen_this_frame;
         g_zzz_handoff_seen_this_frame = false;
         g_zzz_second_handoff_seen_this_frame = false;
@@ -2689,16 +3215,80 @@ void SceneStage::OnPresent()
         g_pending_composed_scene_target = {};
         g_composition_depth_override_view = 0;
         g_skip_current_draw = false;
-            g_frame_depth_by_rt.clear();
+        g_frame_has_offscreen_scene_target.store(false, std::memory_order_release);
+        g_frame_has_non_handoff_scene_geometry.store(false, std::memory_order_release);
+        g_frame_depth_by_rt.clear();
         g_frame_depth_by_size.clear();
         g_frame_depth_srv_by_size.clear();
         g_frame_depth_usage.clear();
+        g_frame_processed_scene_sources.clear();
+        g_frame_square_scene_sources.clear();
+        g_frame_has_square_scene_source = false;
+        g_square_scene_batch_active = false;
+        g_square_scene_batch_finalized = false;
+        g_square_scene_batch_expected = 0;
+        g_square_scene_batch_processed = 0;
         g_pending_scene_depth_draws = 0;
         g_pending_scene_depth_indices = 0;
     }
 
-    if (!attempted_scene_render)
-        GameProfile::SetFallbackReason("unity_lens: no scene boundary this frame; native Present fallback");
+    if (!attempted_scene_render && skip_reshade_for_scene)
+    {
+        if (runtime != nullptr && runtime->get_effects_state())
+        {
+            reshade::api::command_queue *const queue = runtime->get_command_queue();
+            reshade::api::command_list *const command_list = queue != nullptr
+                ? queue->get_immediate_command_list()
+                : nullptr;
+            if (command_list != nullptr)
+            {
+                // Consume ReShade's per-frame effects path without binding a
+                // target. The game's four-source scene remains untouched.
+                runtime->render_effects(command_list, {}, {});
+                ++g_square_scene_skip_frames;
+                GameProfile::ClearFallbackReason();
+            }
+            else
+            {
+                GameProfile::SetFallbackReason("square scene: ReShade skip requested but no immediate command list");
+            }
+        }
+        else
+        {
+            GameProfile::SetFallbackReason("square scene: ReShade skipped");
+        }
+    }
+    else if (!attempted_scene_render)
+    {
+        if (!frame_has_scene_geometry && runtime != nullptr && runtime->get_effects_state())
+        {
+            reshade::api::command_queue *const queue = runtime->get_command_queue();
+            reshade::api::command_list *const command_list = queue != nullptr
+                ? queue->get_immediate_command_list()
+                : nullptr;
+            if (command_list != nullptr)
+            {
+                // ReShade documents a zero target as rendering no pixels while
+                // still consuming the effects path for this frame. Pure UI
+                // frames use this to remain untouched.
+                runtime->render_effects(command_list, {}, {});
+                ++g_ui_only_guard_frames;
+                GameProfile::ClearFallbackReason();
+            }
+            else
+            {
+                GameProfile::SetFallbackReason("unity_lens: UI-only frame but no immediate command list; native Present fallback");
+            }
+        }
+        else if (frame_has_scene_geometry)
+        {
+            GameProfile::SetFallbackReason("unity_lens: scene geometry without a recognized boundary; native Present fallback");
+        }
+        else
+        {
+            GameProfile::SetFallbackReason("unity_lens: no scene boundary this frame; native Present fallback");
+        }
+    }
 }
 
 void SceneStage::OnBindRenderTargets(reshade::api::command_list *cmd_list, uint32_t count, const reshade::api::resource_view *rtvs, reshade::api::resource_view dsv)
@@ -2867,6 +3457,8 @@ SceneStage::Stats SceneStage::GetStats()
     stats.depth_flip_failures = g_depth_flip_failures.load(std::memory_order_relaxed);
     stats.scene_effect_begin_calls = g_scene_effect_begin_calls.load(std::memory_order_relaxed);
     stats.present_effect_begin_calls = g_present_effect_begin_calls.load(std::memory_order_relaxed);
+    stats.ui_only_guard_frames = g_ui_only_guard_frames.load(std::memory_order_relaxed);
+    stats.square_scene_skip_frames = g_square_scene_skip_frames.load(std::memory_order_relaxed);
     stats.composition_depth_captures = g_composition_depth_captures.load(std::memory_order_relaxed);
     stats.composition_depth_failures = g_composition_depth_failures.load(std::memory_order_relaxed);
     stats.composition_depth_effect_frames = g_composition_depth_effect_frames.load(std::memory_order_relaxed);

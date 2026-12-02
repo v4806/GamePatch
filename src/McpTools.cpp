@@ -111,6 +111,8 @@ namespace
             { "blit_draw_failures", fallback.blit_draw_failures },
             { "scene_effect_begin_calls", fallback.scene_effect_begin_calls },
             { "present_effect_begin_calls", fallback.present_effect_begin_calls },
+            { "ui_only_guard_frames", fallback.ui_only_guard_frames },
+            { "square_scene_skip_frames", fallback.square_scene_skip_frames },
             { "composition_depth_captures", fallback.composition_depth_captures },
             { "composition_depth_failures", fallback.composition_depth_failures },
             { "composition_depth_effect_frames", fallback.composition_depth_effect_frames },
