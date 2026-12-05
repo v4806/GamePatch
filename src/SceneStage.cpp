@@ -1822,9 +1822,34 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
         g_last_scene_depth_draws.store(scene_depth_draws, std::memory_order_relaxed);
         g_last_scene_depth_indices.store(scene_depth_indices, std::memory_order_relaxed);
 
-        const reshade::api::resource_view scene_depth_view = use_composition_depth
-            ? g_composition_depth_target.srv
-            : (scene_depth != 0 ? get_depth_target_view(scene_depth) : reshade::api::resource_view {});
+        reshade::api::resource_view scene_depth_view = {};
+        if (use_composition_depth)
+        {
+            scene_depth_view = g_composition_depth_target.srv;
+        }
+        else
+        {
+            if (generic_depth != nullptr && generic_depth->selected_shader_resource != 0 && scene_depth != 0)
+            {
+                const reshade::api::resource selected_resource =
+                    device->get_resource_from_view(generic_depth->selected_shader_resource);
+                if (selected_resource != 0)
+                {
+                    const reshade::api::resource_desc selected_desc =
+                        device->get_resource_desc(selected_resource);
+                    const reshade::api::resource_desc scene_desc = device->get_resource_desc(scene_depth);
+                    if (selected_desc.type == reshade::api::resource_type::texture_2d &&
+                        scene_desc.type == reshade::api::resource_type::texture_2d &&
+                        selected_desc.texture.width == scene_desc.texture.width &&
+                        selected_desc.texture.height == scene_desc.texture.height)
+                    {
+                        scene_depth_view = generic_depth->selected_shader_resource;
+                    }
+                }
+            }
+            if (scene_depth_view == 0 && scene_depth != 0)
+                scene_depth_view = get_depth_target_view(scene_depth);
+        }
         g_composition_depth_override_view = scene_depth_view != 0 ? scene_depth_view.handle : 0;
         runtime->render_effects(cmd_list, g_effect_target.rtv, g_effect_target.rtv_srgb);
         g_composition_depth_override_view = 0;
@@ -2052,6 +2077,9 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
             return;
         }
 
+        // Render scale can be below the window size on ZZZ UI-composite
+        // screens. A source/target copy is accepted only when a matching
+        // scene depth exists below.
         if (g_boundary_mode.load(std::memory_order_relaxed) == SceneStage::BoundaryMode::zzz_unity_pre_ui &&
             g_unity_mode.load(std::memory_order_relaxed) &&
             draw_state.dsv == 0 &&
@@ -2060,9 +2088,7 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
             draw_state.rt_format == DXGI_FORMAT_R8G8B8A8_TYPELESS &&
             draw_state.srv_format == DXGI_FORMAT_R16G16B16A16_TYPELESS &&
             draw_state.rt_width == draw_state.srv_width &&
-            draw_state.rt_height == draw_state.srv_height &&
-            draw_state.rt_width > g_back_buffer_width.load(std::memory_order_relaxed) &&
-            draw_state.rt_height > g_back_buffer_height.load(std::memory_order_relaxed))
+            draw_state.rt_height == draw_state.srv_height)
         {
             uint64_t scene_copy_depth = 0;
             if (const auto depth_it = g_frame_depth_by_rt.find(draw_state.first_srv);
@@ -2111,6 +2137,7 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
         bool attempt_composition_depth_capture = false;
         bool composition_depth_replay_geometry = false;
         bool attempt_scaled_scene_consumer = false;
+        bool scaled_scene_use_composition_depth = true;
         bool attempt_square_scene_batch = false;
         bool finalize_square_scene_batch = false;
         reshade::api::resource scaled_scene_source {};
@@ -2651,6 +2678,7 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
                     scaled_scene_depth_draws = g_pending_scene_depth_draws;
                     scaled_scene_depth_indices = g_pending_scene_depth_indices;
                 }
+                scaled_scene_use_composition_depth = false;
                 attempt_scaled_scene_consumer = true;
             }
             else if (ui_overlay_start && !g_fallback_rendered_this_frame)
@@ -2668,7 +2696,11 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
                 g_pending_scene_direct_target = false;
                 g_direct_scene_composite_seen = false;
             }
-            if (zzz_direct_scene_target && !g_has_pending_scene_target && !g_fallback_rendered_this_frame)
+            // A full-size indexed handoff also matches the direct-target shape.
+            // It must win; otherwise direct-target handling waits for a
+            // composite that this render path never emits.
+            if (zzz_direct_scene_target && !zzz_scene_handoff &&
+                !g_has_pending_scene_target && !g_fallback_rendered_this_frame)
             {
                 g_has_pending_scene_target = true;
                 g_pending_scene_target = { draw_state.rt };
@@ -2857,17 +2889,20 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
         {
             g_scene_attempted_this_frame = true;
             g_rendering_scene = true;
-            const bool depth_captured = capture_zzz_composition_depth(runtime, cmd_list, scaled_scene_depth,
-                draw_state.rt_width, draw_state.rt_height,
-                index_count, instance_count, first_index, vertex_offset, first_instance,
-                scaled_scene_depth_draws, scaled_scene_depth_indices);
+            const bool depth_ready = scaled_scene_use_composition_depth
+                ? capture_zzz_composition_depth(runtime, cmd_list, scaled_scene_depth,
+                    draw_state.rt_width, draw_state.rt_height,
+                    index_count, instance_count, first_index, vertex_offset, first_instance,
+                    scaled_scene_depth_draws, scaled_scene_depth_indices)
+                : scaled_scene_depth != 0;
 
             bool rendered = false;
-            if (depth_captured)
+            if (depth_ready)
             {
                 rendered = process_zzz_handoff(runtime, cmd_list,
                     scaled_scene_source, scaled_scene_target, scaled_scene_depth,
-                    scaled_scene_depth_draws, scaled_scene_depth_indices, true, true,
+                    scaled_scene_depth_draws, scaled_scene_depth_indices,
+                    scaled_scene_use_composition_depth, true,
                     true, index_count != 0, vertex_count, index_count == 0 ? first_index : 0,
                     index_count, first_index, vertex_offset, scaled_scene_source_slot,
                     scaled_scene_source_view);
@@ -2893,7 +2928,6 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
             }
             return;
         }
-
         if (attempt_composition_depth_capture)
         {
             g_scene_attempted_this_frame = true;

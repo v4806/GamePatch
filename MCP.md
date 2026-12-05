@@ -15,9 +15,9 @@
 - `profile.initialized`：档案系统是否完成初始化。
 - `profile.active`：当前进程是否命中有效档案。
 - `profile.executable`：当前游戏可执行文件名。
-- `profile.id` / `display_name` / `path`：命中的档案信息。
+- `profile.id` / `display_name`：命中的内置档案信息；`path` 固定为 `<embedded>`。
 - `profile.adapters`：启用的 adapter。
-- `profile.selection_error`：无匹配、JSON 错误、重复档案或未知 adapter 等停用原因。
+- `profile.selection_error`：无匹配或重复内置档案等停用原因。
 - `profile.last_fallback_reason`：最近一次没有走 pre-UI 场景阶段、交给原生 Present 的原因。
 - `scene_effect_begin_calls`：Unity Lens adapter 在 pre-UI 阶段实际开始渲染效果的次数。
 - `present_effect_begin_calls`：效果在原生 Present 阶段开始渲染的次数。

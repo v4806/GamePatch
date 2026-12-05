@@ -27,7 +27,7 @@ namespace GameProfile
         std::string last_fallback_reason;
     };
 
-    void Initialize(HMODULE addon_module);
+    void Initialize();
     void Shutdown();
     bool IsActive();
     bool HasAdapter(Adapter adapter);

@@ -18,9 +18,9 @@ The primary problem is locating the game's 3D→UI separation point (or the last
 
 ## Profile selection
 
-- A profile is a versioned JSON file under `Addons\ShieldGameUI\profiles`.
+- Profiles are compiled into the add-on in `src/GameProfile.cpp`.
 - Profiles match the current process executable name case-insensitively.
-- No match or invalid profile data leaves the add-on inactive, so ReShade uses its native Present path.
+- No match leaves the add-on inactive, so ReShade uses its native Present path.
 - Profiles select known adapter IDs; arbitrary render-rule DSLs are out of scope.
 
 ## Available adapters

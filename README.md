@@ -16,26 +16,25 @@
 
 ## 工作方式
 
-- 启动时读取当前可执行文件名，并从 `Addons\ShieldGameUI\profiles` 加载游戏档案。
+- 启动时读取当前可执行文件名，并直接匹配编译进插件的内置游戏档案。
 - 先定位游戏的 3D→UI 分离点（或 UI 合并前的最后场景节点），再在该节点把 ReShade 应用到 3D 场景。
 - `unity_lens_pre_ui`：在 Unity Lens 的 3D 场景 handoff 完成、第一笔 UI overlay 写入之前执行效果。 / `zzz_unity_pre_ui`：识别绝区零的 3D 到 UI 合成目标 handoff，在第一笔 blend UI 前处理 3D 场景。
 - pre-UI 场景实际渲染成功后，ReShade 的每帧保护会阻止 Present 阶段再次处理已经合成 UI 的画面。
 - 当前帧没有场景边界或 adapter 执行失败时，不主动屏蔽 Present；该帧交给原生 ReShade 处理，后续命中后自动恢复 3D 独立效果。
 
 
-## 游戏档案
+## 内置游戏档案
 
-当前提供蓝色星原、绝区零档案：
+当前档案直接编译在 `src/GameProfile.cpp` 中：
 
-`profiles/azur_promilia.json`、`profiles/zenless_zone_zero_beta.json`
+- `AzurPromilia.exe` → `azur_promilia` / `unity_lens_pre_ui`
+- `ZenlessZoneZeroBeta.exe`、`ZenlessZoneZero.exe` → `zenless_zone_zero_beta` / `zzz_unity_pre_ui`
 
-档案格式、可用 adapter 和新增游戏步骤见 [profiles/README.md](profiles/README.md)。
+新增游戏或可执行文件名时需要修改该文件并重新编译。插件运行时不再读取外部 JSON 档案。
 
 ## 安装
 
-将 Release 构建生成的 `屏蔽UI污染.addon64` 放入 ReShade 的 `Addons` 目录，并将 `profiles` 目录复制为：
-
-修改档案后需要重启游戏。缺少档案或档案无效时，插件会保持停用并写入 ReShade 日志。
+将 Release 构建生成的 `屏蔽UI污染.addon64` 放入 ReShade 的 `Addons` 目录即可，不需要安装 `profiles` 目录或其他插件配置文件。
 
 ## 构建
 

@@ -14,7 +14,6 @@ extern "C" __declspec(dllexport) const char *DESCRIPTION =
 
 namespace
 {
-    HMODULE g_addon_module = nullptr;
     reshade::api::effect_runtime *g_runtime = nullptr;
     bool g_enabled = true;
 
@@ -80,7 +79,7 @@ namespace
 
     void draw_settings(reshade::api::effect_runtime *runtime)
     {
-        GameProfile::Initialize(g_addon_module);
+        GameProfile::Initialize();
 
         bool enabled = g_enabled;
         if (ImGui::Checkbox("启用插件", &enabled))
@@ -133,7 +132,7 @@ namespace
     {
         g_runtime = runtime;
         load_enabled_setting(runtime);
-        GameProfile::Initialize(g_addon_module);
+        GameProfile::Initialize();
         apply_runtime_configuration(runtime);
     }
 
@@ -147,7 +146,7 @@ namespace
     void on_present(reshade::api::command_queue *, reshade::api::swapchain *, const reshade::api::rect *,
         const reshade::api::rect *, uint32_t, const reshade::api::rect *)
     {
-        GameProfile::Initialize(g_addon_module);
+        GameProfile::Initialize();
         if (!g_enabled || !GameProfile::IsActive())
             return;
 
@@ -205,7 +204,6 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID)
     {
     case DLL_PROCESS_ATTACH:
         DisableThreadLibraryCalls(module);
-        g_addon_module = module;
 
         if (!reshade::register_addon(module))
             return FALSE;
@@ -241,7 +239,6 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID)
         GameProfile::Shutdown();
         g_runtime = nullptr;
         reshade::unregister_addon(module);
-        g_addon_module = nullptr;
         break;
     }
 
