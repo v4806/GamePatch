@@ -1,20 +1,11 @@
 #pragma once
 
-#include <Windows.h>
-#include <cstdint>
 #include <string>
 #include <vector>
 
-namespace GameProfile
+namespace ZzzModule
 {
-    enum class Adapter : uint32_t
-    {
-        none = 0,
-        unity_lens_pre_ui = 1u << 0,
-        zzz_unity_pre_ui = 1u << 2
-    };
-
-    struct State
+    struct ProfileState
     {
         bool initialized = false;
         bool active = false;
@@ -27,11 +18,8 @@ namespace GameProfile
         std::string last_fallback_reason;
     };
 
-    void Initialize();
-    void Shutdown();
-    bool IsActive();
-    bool HasAdapter(Adapter adapter);
     void SetFallbackReason(const char *reason);
     void ClearFallbackReason();
-    State GetState();
+    ProfileState GetState();
+    bool IsActive();
 }

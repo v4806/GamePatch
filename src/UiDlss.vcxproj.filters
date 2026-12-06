@@ -1,27 +1,43 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
-  <ItemGroup>
-    <Filter Include="Source Files">
-      <UniqueIdentifier>{4FC737F1-C7A5-4376-A066-2A32D752A2FF}</UniqueIdentifier>
-      <Extensions>cpp;c;cc;cxx;c++;cppm;ixx;def;odl;idl;hpj;bat;asm;asmx</Extensions>
+    <ItemGroup>
+    <Filter Include="Host">
+      <UniqueIdentifier>{8A420B3E-3C0A-4E9A-9D1A-0E0D8B1D1001}</UniqueIdentifier>
     </Filter>
-    <Filter Include="Header Files">
-      <UniqueIdentifier>{93995380-89BD-4b04-88EB-625FBE52EBFB}</UniqueIdentifier>
-      <Extensions>h;hh;hpp;hxx;h++;hm;inl;inc;ipp;xsd</Extensions>
+    <Filter Include="Games">
+      <UniqueIdentifier>{8A420B3E-3C0A-4E9A-9D1A-0E0D8B1D1002}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Games\AzurPromilia">
+      <UniqueIdentifier>{8A420B3E-3C0A-4E9A-9D1A-0E0D8B1D1003}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Games\ZenlessZoneZero">
+      <UniqueIdentifier>{8A420B3E-3C0A-4E9A-9D1A-0E0D8B1D1004}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
-  <ItemGroup>
-    <ClCompile Include="GameProfile.cpp"><Filter>Source Files</Filter></ClCompile>
-    <ClCompile Include="Main.cpp"><Filter>Source Files</Filter></ClCompile>
-    <ClCompile Include="McpTools.cpp"><Filter>Source Files</Filter></ClCompile>
-    <ClCompile Include="SceneStage.cpp"><Filter>Source Files</Filter></ClCompile>
-    <ClCompile Include="SceneStateTracking.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ItemGroup>
+    <ClCompile Include="host\AddonHost.cpp"><Filter>Host</Filter></ClCompile>
+    <ClCompile Include="games\azur_promilia\AzurModule.cpp"><Filter>Games\AzurPromilia</Filter></ClCompile>
+    <ClCompile Include="games\azur_promilia\AzurMcpTools.cpp"><Filter>Games\AzurPromilia</Filter></ClCompile>
+    <ClCompile Include="games\azur_promilia\AzurSceneStage.cpp"><Filter>Games\AzurPromilia</Filter></ClCompile>
+    <ClCompile Include="games\azur_promilia\AzurSceneStateTracking.cpp"><Filter>Games\AzurPromilia</Filter></ClCompile>
+    <ClCompile Include="games\zenless_zone_zero\ZzzModule.cpp"><Filter>Games\ZenlessZoneZero</Filter></ClCompile>
+    <ClCompile Include="games\zenless_zone_zero\ZzzMcpTools.cpp"><Filter>Games\ZenlessZoneZero</Filter></ClCompile>
+    <ClCompile Include="games\zenless_zone_zero\ZzzSceneStage.cpp"><Filter>Games\ZenlessZoneZero</Filter></ClCompile>
+    <ClCompile Include="games\zenless_zone_zero\ZzzSceneStateTracking.cpp"><Filter>Games\ZenlessZoneZero</Filter></ClCompile>
   </ItemGroup>
-  <ItemGroup>
-    <ClInclude Include="GameProfile.h"><Filter>Header Files</Filter></ClInclude>
-    <ClInclude Include="McpApi.h"><Filter>Header Files</Filter></ClInclude>
-    <ClInclude Include="McpTools.h"><Filter>Header Files</Filter></ClInclude>
-    <ClInclude Include="SceneStage.h"><Filter>Header Files</Filter></ClInclude>
-    <ClInclude Include="SceneStateTracking.hpp"><Filter>Header Files</Filter></ClInclude>
+    <ItemGroup>
+    <ClInclude Include="host\GameModule.h"><Filter>Host</Filter></ClInclude>
+    <ClInclude Include="games\azur_promilia\AzurModule.h"><Filter>Games\AzurPromilia</Filter></ClInclude>
+    <ClInclude Include="games\azur_promilia\AzurModuleState.h"><Filter>Games\AzurPromilia</Filter></ClInclude>
+    <ClInclude Include="games\azur_promilia\AzurMcpApi.h"><Filter>Games\AzurPromilia</Filter></ClInclude>
+    <ClInclude Include="games\azur_promilia\AzurMcpTools.h"><Filter>Games\AzurPromilia</Filter></ClInclude>
+    <ClInclude Include="games\azur_promilia\AzurSceneStage.h"><Filter>Games\AzurPromilia</Filter></ClInclude>
+    <ClInclude Include="games\azur_promilia\AzurSceneStateTracking.hpp"><Filter>Games\AzurPromilia</Filter></ClInclude>
+    <ClInclude Include="games\zenless_zone_zero\ZzzModule.h"><Filter>Games\ZenlessZoneZero</Filter></ClInclude>
+    <ClInclude Include="games\zenless_zone_zero\ZzzModuleState.h"><Filter>Games\ZenlessZoneZero</Filter></ClInclude>
+    <ClInclude Include="games\zenless_zone_zero\ZzzMcpApi.h"><Filter>Games\ZenlessZoneZero</Filter></ClInclude>
+    <ClInclude Include="games\zenless_zone_zero\ZzzMcpTools.h"><Filter>Games\ZenlessZoneZero</Filter></ClInclude>
+    <ClInclude Include="games\zenless_zone_zero\ZzzSceneStage.h"><Filter>Games\ZenlessZoneZero</Filter></ClInclude>
+    <ClInclude Include="games\zenless_zone_zero\ZzzSceneStateTracking.hpp"><Filter>Games\ZenlessZoneZero</Filter></ClInclude>
   </ItemGroup>
 </Project>

@@ -1,8 +1,8 @@
-#include "McpTools.h"
+#include "AzurMcpTools.h"
 
-#include "GameProfile.h"
-#include "McpApi.h"
-#include "SceneStage.h"
+#include "AzurModuleState.h"
+#include "AzurMcpApi.h"
+#include "AzurSceneStage.h"
 
 #include <nlohmann/json.hpp>
 
@@ -40,28 +40,22 @@ namespace
         return true;
     }
 
-    std::string mode_name(const GameProfile::State &profile)
+    std::string mode_name(const AzurModule::ProfileState &)
     {
-
-        for (const std::string &adapter : profile.adapters)
-        {
-            if (adapter == "zzz_unity_pre_ui" || adapter == "unity_lens_pre_ui")
-                return adapter;
-        }
-        return "none";
+        return "unity_lens_pre_ui";
     }
 
     json status()
     {
-        const SceneStage::Stats fallback = SceneStage::GetStats();
-        const GameProfile::State profile = GameProfile::GetState();
+        const AzurSceneStage::Stats fallback = AzurSceneStage::GetStats();
+        const AzurModule::ProfileState profile = AzurModule::GetState();
         json profile_adapters = json::array();
         for (const std::string &adapter : profile.adapters)
             profile_adapters.push_back(adapter);
         json srvs = json::array();
-        for (uint32_t index = 0; index < SceneStage::MAX_SRVS; ++index)
+        for (uint32_t index = 0; index < AzurSceneStage::MAX_SRVS; ++index)
         {
-            const SceneStage::SrvInfo &srv = fallback.last_srvs[index];
+            const AzurSceneStage::SrvInfo &srv = fallback.last_srvs[index];
             if (srv.view == 0)
                 continue;
             srvs.push_back(json {
@@ -190,9 +184,9 @@ namespace
 
     json trace()
     {
-        const SceneStage::TraceCapture capture = SceneStage::GetTrace();
+        const AzurSceneStage::TraceCapture capture = AzurSceneStage::GetTrace();
         json draws = json::array();
-        for (const SceneStage::TraceDraw &draw : capture.draws)
+        for (const AzurSceneStage::TraceDraw &draw : capture.draws)
         {
             draws.push_back(json {
                 { "ordinal", draw.ordinal },
@@ -252,7 +246,7 @@ namespace
     }
 }
 
-bool McpTools::Register(HMODULE module)
+bool AzurMcpTools::Register(HMODULE module)
 {
     const McpToolDesc tool {
         TOOL_NAME,
@@ -271,7 +265,7 @@ bool McpTools::Register(HMODULE module)
     return status_registered && trace_registered;
 }
 
-void McpTools::Unregister(HMODULE module)
+void AzurMcpTools::Unregister(HMODULE module)
 {
     McpApi::unregister_tools(module);
 }

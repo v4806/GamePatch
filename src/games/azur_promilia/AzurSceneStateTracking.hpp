@@ -12,7 +12,7 @@
 /// <summary>
 /// A state block capturing current state of a command list.
 /// </summary>
-struct scene_state_block
+struct azur_scene_state_block
 {
 	/// <summary>
 	/// Binds all state captured by this state block on the specified command list.
@@ -49,9 +49,9 @@ struct scene_state_block
 };
 
 /// <summary>
-/// An instance of this is automatically created for all command lists and can be queried with <c>cmd_list->get_private_data&lt;scene_state_tracking&gt;()</c> (assuming state tracking was registered via <see cref="scene_state_tracking::register_events"/>).
+/// An instance of this is automatically created for all command lists and can be queried with <c>cmd_list->get_private_data&lt;azur_scene_state_tracking&gt;()</c> (assuming state tracking was registered via <see cref="azur_scene_state_tracking::register_events"/>).
 /// </summary>
-class __declspec(uuid("fa15a0f8-1c4e-4c8d-9fbb-a8702efebdbc")) scene_state_tracking : public scene_state_block
+class __declspec(uuid("fa15a0f8-1c4e-4c8d-9fbb-a8702efebdbd")) azur_scene_state_tracking : public azur_scene_state_block
 {
 public:
 	/// <summary>
@@ -64,4 +64,4 @@ public:
 	static void unregister_events();
 };
 
-scene_state_tracking *get_scene_state_tracking(reshade::api::command_list *cmd_list);
+azur_scene_state_tracking *get_azur_scene_state_tracking(reshade::api::command_list *cmd_list);

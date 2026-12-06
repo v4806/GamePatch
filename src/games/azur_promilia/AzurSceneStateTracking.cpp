@@ -3,12 +3,12 @@
  * SPDX-License-Identifier: BSD-3-Clause OR MIT
  */
 
-#include "reshade.hpp"
-#include "SceneStateTracking.hpp"
+#include <reshade.hpp>
+#include "AzurSceneStateTracking.hpp"
 
 using namespace reshade::api;
 
-void scene_state_block::apply(command_list *cmd_list) const
+void azur_scene_state_block::apply(command_list *cmd_list) const
 {
 	if (!render_targets.empty() || depth_stencil != 0)
 		cmd_list->bind_render_targets_and_depth_stencil(static_cast<uint32_t>(render_targets.size()), render_targets.data(), depth_stencil);
@@ -55,7 +55,7 @@ void scene_state_block::apply(command_list *cmd_list) const
 	}
 }
 
-void scene_state_block::clear()
+void azur_scene_state_block::clear()
 {
 	render_targets.clear();
 	depth_stencil = { 0 };
@@ -75,30 +75,30 @@ void scene_state_block::clear()
 }
 
 
-scene_state_tracking *get_scene_state_tracking(command_list *cmd_list)
+azur_scene_state_tracking *get_azur_scene_state_tracking(command_list *cmd_list)
 {
     if (cmd_list == nullptr)
         return nullptr;
 
     uint64_t data = 0;
-    cmd_list->get_private_data(reinterpret_cast<const uint8_t *>(&__uuidof(scene_state_tracking)), &data);
-    return reinterpret_cast<scene_state_tracking *>(static_cast<uintptr_t>(data));
+    cmd_list->get_private_data(reinterpret_cast<const uint8_t *>(&__uuidof(azur_scene_state_tracking)), &data);
+    return reinterpret_cast<azur_scene_state_tracking *>(static_cast<uintptr_t>(data));
 }
 
-static scene_state_tracking &require_scene_state(command_list *cmd_list)
+static azur_scene_state_tracking &require_scene_state(command_list *cmd_list)
 {
-    scene_state_tracking *state = get_scene_state_tracking(cmd_list);
+    azur_scene_state_tracking *state = get_azur_scene_state_tracking(cmd_list);
     if (state == nullptr)
-        state = &cmd_list->create_private_data<scene_state_tracking>();
+        state = &cmd_list->create_private_data<azur_scene_state_tracking>();
     return *state;
 }
 static void on_init_command_list(command_list *cmd_list)
 {
-	cmd_list->create_private_data<scene_state_tracking>();
+	cmd_list->create_private_data<azur_scene_state_tracking>();
 }
 static void on_destroy_command_list(command_list *cmd_list)
 {
-	cmd_list->destroy_private_data<scene_state_tracking>();
+	cmd_list->destroy_private_data<azur_scene_state_tracking>();
 }
 
 static void on_bind_render_targets_and_depth_stencil(command_list *cmd_list, uint32_t count, const resource_view *rtvs, resource_view dsv)
@@ -198,7 +198,7 @@ static void on_bind_vertex_buffers(command_list *cmd_list, uint32_t first, uint3
 		state.vertex_buffers.resize(total_count);
 	for (uint32_t i = 0; i < count; ++i)
 	{
-		scene_state_block::vertex_buffer_binding &binding = state.vertex_buffers[i + first];
+		azur_scene_state_block::vertex_buffer_binding &binding = state.vertex_buffers[i + first];
 		binding.buffer = buffers[i];
 		binding.offset = offsets[i];
 		binding.stride = strides[i];
@@ -210,7 +210,7 @@ static void on_reset_command_list(command_list *cmd_list)
 	state.clear();
 }
 
-void scene_state_tracking::register_events()
+void azur_scene_state_tracking::register_events()
 {
 	reshade::register_event<reshade::addon_event::init_command_list>(on_init_command_list);
 	reshade::register_event<reshade::addon_event::destroy_command_list>(on_destroy_command_list);
@@ -226,7 +226,7 @@ void scene_state_tracking::register_events()
 
 	reshade::register_event<reshade::addon_event::reset_command_list>(on_reset_command_list);
 }
-void scene_state_tracking::unregister_events()
+void azur_scene_state_tracking::unregister_events()
 {
 	reshade::unregister_event<reshade::addon_event::init_command_list>(on_init_command_list);
 	reshade::unregister_event<reshade::addon_event::destroy_command_list>(on_destroy_command_list);

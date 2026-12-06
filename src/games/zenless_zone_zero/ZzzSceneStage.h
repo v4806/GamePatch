@@ -4,17 +4,10 @@
 #include <cstdint>
 #include <vector>
 
-namespace SceneStage
+namespace ZzzSceneStage
 {
     constexpr uint32_t MAX_SRVS = 8;
-
-    enum class BoundaryMode
-    {
-        unity_lens_pre_ui,
-        zzz_unity_pre_ui
-    };
-
-    struct SrvInfo
+struct SrvInfo
     {
         uint64_t resource = 0;
         uint64_t view = 0;
@@ -171,9 +164,7 @@ namespace SceneStage
         uint32_t target_depth_max_y = 0;
         uint64_t target_depth_nonclear = 0;
     };
-
-    void SetBoundaryMode(BoundaryMode mode);
-    void SetRuntime(reshade::api::effect_runtime *runtime);
+void SetRuntime(reshade::api::effect_runtime *runtime);
     void OnPresent();
     void OnBindRenderTargets(reshade::api::command_list *cmd_list, uint32_t count, const reshade::api::resource_view *rtvs, reshade::api::resource_view dsv);
     void OnDraw(reshade::api::command_list *cmd_list, uint32_t vertex_count, uint32_t instance_count,

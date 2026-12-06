@@ -2,7 +2,7 @@
 
 #include <Windows.h>
 
-namespace McpTools
+namespace AzurMcpTools
 {
     bool Register(HMODULE module);
     void Unregister(HMODULE module);

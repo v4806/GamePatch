@@ -92,19 +92,41 @@
       <AdditionalDependencies>$(SolutionDir)..\deps\libMinHook\$(Platform)\$(Configuration)\libMinHook.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
-  <ItemGroup>
-    <ClInclude Include="GameProfile.h" />
-    <ClInclude Include="McpApi.h" />
-    <ClInclude Include="McpTools.h" />
-    <ClInclude Include="SceneStage.h" />
-    <ClInclude Include="SceneStateTracking.hpp" />
+    <ItemGroup>
+    <ClInclude Include="host\GameModule.h" />
+    <ClInclude Include="games\azur_promilia\AzurModule.h" />
+    <ClInclude Include="games\azur_promilia\AzurModuleState.h" />
+    <ClInclude Include="games\azur_promilia\AzurMcpApi.h" />
+    <ClInclude Include="games\azur_promilia\AzurMcpTools.h" />
+    <ClInclude Include="games\azur_promilia\AzurSceneStage.h" />
+    <ClInclude Include="games\azur_promilia\AzurSceneStateTracking.hpp" />
+    <ClInclude Include="games\zenless_zone_zero\ZzzModule.h" />
+    <ClInclude Include="games\zenless_zone_zero\ZzzModuleState.h" />
+    <ClInclude Include="games\zenless_zone_zero\ZzzMcpApi.h" />
+    <ClInclude Include="games\zenless_zone_zero\ZzzMcpTools.h" />
+    <ClInclude Include="games\zenless_zone_zero\ZzzSceneStage.h" />
+    <ClInclude Include="games\zenless_zone_zero\ZzzSceneStateTracking.hpp" />
+    <ClInclude Include="games\endfield\EndfieldModule.h" />
+    <ClInclude Include="games\endfield\EndfieldModuleState.h" />
+    <ClInclude Include="games\endfield\EndfieldMcpApi.h" />
+    <ClInclude Include="games\endfield\EndfieldMcpTools.h" />
+    <ClInclude Include="games\endfield\EndfieldSceneStage.h" />
+    <ClInclude Include="games\endfield\EndfieldSceneStateTracking.hpp" />
   </ItemGroup>
-  <ItemGroup>
-    <ClCompile Include="GameProfile.cpp" />
-    <ClCompile Include="Main.cpp" />
-    <ClCompile Include="McpTools.cpp" />
-    <ClCompile Include="SceneStage.cpp" />
-    <ClCompile Include="SceneStateTracking.cpp" />
+    <ItemGroup>
+    <ClCompile Include="host\AddonHost.cpp" />
+    <ClCompile Include="games\azur_promilia\AzurModule.cpp" />
+    <ClCompile Include="games\azur_promilia\AzurMcpTools.cpp" />
+    <ClCompile Include="games\azur_promilia\AzurSceneStage.cpp" />
+    <ClCompile Include="games\azur_promilia\AzurSceneStateTracking.cpp" />
+    <ClCompile Include="games\zenless_zone_zero\ZzzModule.cpp" />
+    <ClCompile Include="games\zenless_zone_zero\ZzzMcpTools.cpp" />
+    <ClCompile Include="games\zenless_zone_zero\ZzzSceneStage.cpp" />
+    <ClCompile Include="games\zenless_zone_zero\ZzzSceneStateTracking.cpp" />
+    <ClCompile Include="games\endfield\EndfieldModule.cpp" />
+    <ClCompile Include="games\endfield\EndfieldMcpTools.cpp" />
+    <ClCompile Include="games\endfield\EndfieldSceneStage.cpp" />
+    <ClCompile Include="games\endfield\EndfieldSceneStateTracking.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets" />
