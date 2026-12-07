@@ -73,7 +73,7 @@ namespace
             });
         }
         return json {
-            { "plugin", "屏蔽UI污染" },
+            { "plugin", "游戏补丁" },
             { "stage", "PROFILED_PRE_UI" },
             { "mode", mode_name(profile) },
             { "profile", json {

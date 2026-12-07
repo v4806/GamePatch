@@ -16,8 +16,8 @@
     <ProjectGuid>{0DE84E87-DC72-40A6-A1FD-D01E49659B21}</ProjectGuid>
     <RootNamespace>UiDlss</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
-    <ProjectName>屏蔽UI污染</ProjectName>
-    <TargetName>屏蔽UI污染</TargetName>
+    <ProjectName>游戏补丁</ProjectName>
+    <TargetName>游戏补丁</TargetName>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
