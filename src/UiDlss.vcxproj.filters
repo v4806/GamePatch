@@ -27,6 +27,7 @@
   </ItemGroup>
     <ItemGroup>
     <ClInclude Include="host\GameModule.h"><Filter>Host</Filter></ClInclude>
+    <ClInclude Include="host\PluginInfo.h"><Filter>Host</Filter></ClInclude>
     <ClInclude Include="games\azur_promilia\AzurModule.h"><Filter>Games\AzurPromilia</Filter></ClInclude>
     <ClInclude Include="games\azur_promilia\AzurModuleState.h"><Filter>Games\AzurPromilia</Filter></ClInclude>
     <ClInclude Include="games\azur_promilia\AzurMcpApi.h"><Filter>Games\AzurPromilia</Filter></ClInclude>

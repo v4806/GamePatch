@@ -1,4 +1,5 @@
 #include <imgui.h>
+#include "../../host/PluginInfo.h"
 #include "ZzzModule.h"
 #include "ZzzModuleState.h"
 #include "ZzzMcpTools.h"
@@ -97,19 +98,20 @@ namespace
             apply_runtime_configuration(runtime);
         }
 
-        ImGui::Separator();
+        GamePatchInfo::draw_details();
+        ImGui::SeparatorText("运行状态");
         const ZzzModule::ProfileState state = ZzzModule::GetState();
-        ImGui::Text("当前游戏: %s", state.display_name.empty() ? "未匹配" : state.display_name.c_str());
-        ImGui::Text("可执行文件: %s", state.executable_name.empty() ? "未获取" : state.executable_name.c_str());
-        ImGui::Text("当前模式: %s", ZzzModule::IsActive() ? kModeName : "未生效");
+        ImGui::Text("当前游戏：%s", state.display_name.empty() ? "未匹配" : state.display_name.c_str());
+        ImGui::Text("可执行文件：%s", state.executable_name.empty() ? "未获取" : state.executable_name.c_str());
+        ImGui::TextWrapped("当前模式：%s", ZzzModule::IsActive() ? kModeName : "未生效");
         if (!enabled)
-            ImGui::TextDisabled("功能状态: 已关闭");
+            ImGui::TextDisabled("功能状态：已关闭");
         else if (state.active && g_runtime != nullptr)
-            ImGui::TextDisabled("功能状态: 已生效");
+            ImGui::TextDisabled("功能状态：已生效");
         else
-            ImGui::TextDisabled("功能状态: 未生效");
+            ImGui::TextDisabled("功能状态：未生效");
         if (!state.last_fallback_reason.empty())
-            ImGui::TextWrapped("最近回退: %s", state.last_fallback_reason.c_str());
+            ImGui::TextWrapped("最近回退：%s", state.last_fallback_reason.c_str());
     }
 
     void load_enabled_setting(reshade::api::effect_runtime *runtime)

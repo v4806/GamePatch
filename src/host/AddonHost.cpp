@@ -12,7 +12,7 @@
 
 extern "C" __declspec(dllexport) const char *NAME = "游戏补丁";
 extern "C" __declspec(dllexport) const char *DESCRIPTION =
-    "按当前游戏 exe 激活对应的独立单游戏模块，在 UI 合成分界前只处理 3D 场景。";
+    "单独对3d场景reshade，防止UI被污染；修复特定游戏的reshade渲染bug";
 
 namespace
 {

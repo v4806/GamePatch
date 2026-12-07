@@ -2,6 +2,12 @@
 
 这是一个 ReShade add-on，用于在游戏完成 3D 场景、尚未合成 UI 的节点单独处理 3D 场景，避免 ReShade 后处理污染 UI。
 
+项目地址：[https://github.com/v4806/GamePatch](https://github.com/v4806/GamePatch)（可自行拉取项目源码进行开发，添加更多游戏支持）
+
+支持模式：DirectX 11
+
+支持游戏列表：《绝区零》、《蓝色星原》、《明日方舟：终末地》
+
 ## 核心思路
 
 插件不修改 ReShade 的效果内容、效果参数或输出机制。它只负责找到游戏的 3D→UI 分离点，并在该节点把 ReShade 原样作用到真实的 3D 场景上下文上。
@@ -131,12 +137,13 @@ MCP、日志和帧数据用于验证 3D→UI 边界；截图只用于辅助观�
 
 本项目只携带构建所需的最小第三方文件：
 
-- ReShade headers：`deps/reshade/include`，BSD-3-Clause，见 `deps/reshade/LICENSE.md`。
+- ReShade overlay/API headers：`deps/reshade/include`，BSD-3-Clause，见 `deps/reshade/LICENSE.md`；overlay 与 ImGui 头文件来自 `v4806/ReShade`（ImGui `19250`）。
+- Dear ImGui：`deps/reshade/include/imgui.h`，MIT，版本 `19250`。
 - MinHook：`deps/minhook` 和 `deps/libMinHook`，BSD-2-Clause，见 `deps/minhook/LICENSE.txt`。
 - nlohmann/json：`deps/nlohmann_json/single_include`，MIT，见 `deps/nlohmann_json/LICENSE.MIT`。
 
 构建使用的版本：
 
 - MinHook `v1.3.3-17-g4a45552`
-- ReShade headers `v5.9.1`
+- ReShade overlay/API headers：`v4806/ReShade`（ImGui `19250`）
 - nlohmann/json `v3.11.2-1076-g322063822`

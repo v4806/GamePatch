@@ -94,6 +94,7 @@
   </ItemDefinitionGroup>
     <ItemGroup>
     <ClInclude Include="host\GameModule.h" />
+    <ClInclude Include="host\PluginInfo.h" />
     <ClInclude Include="games\azur_promilia\AzurModule.h" />
     <ClInclude Include="games\azur_promilia\AzurModuleState.h" />
     <ClInclude Include="games\azur_promilia\AzurMcpApi.h" />
