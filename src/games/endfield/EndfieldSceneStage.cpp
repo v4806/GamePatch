@@ -196,6 +196,12 @@ std::atomic<uint64_t> g_back_buffer_handle { 0 };
     reshade::api::resource g_endfield_scene_copy_target {};
     uint64_t g_endfield_scene_copy_depth = 0;
 
+    constexpr uint32_t ENDFIELD_FULL_FRAME_BYPASS_RELEASE_HOLD_FRAMES = 8;
+    std::atomic<bool> g_endfield_full_frame_bypass_armed { false };
+    bool g_endfield_full_frame_bypass_this_frame = false;
+    bool g_endfield_full_frame_bypass_marker_seen = false;
+    uint32_t g_endfield_full_frame_bypass_release_frames = 0;
+
     constexpr uint32_t TRACE_SCENE_COPY_SLOTS = 8;
     std::atomic<uint64_t> g_trace_scene_copy_targets[TRACE_SCENE_COPY_SLOTS] = {};
     std::atomic<uint64_t> g_trace_scene_copy_depths[TRACE_SCENE_COPY_SLOTS] = {};
@@ -2410,7 +2416,9 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
         ++g_draw_calls;
         g_skip_current_draw = false;
 
-        if (g_skip_reshade_for_scene.load(std::memory_order_acquire))
+        const bool full_frame_bypass_armed =
+            g_endfield_full_frame_bypass_armed.load(std::memory_order_acquire);
+        if (!full_frame_bypass_armed && g_skip_reshade_for_scene.load(std::memory_order_acquire))
             return;
 
         reshade::api::effect_runtime *runtime = g_runtime.load(std::memory_order_acquire);
@@ -2418,6 +2426,36 @@ float4 PSCompositionDepth(CompositionDepthPSIn input) : SV_Target
             return;
 
         const EndfieldSceneStage::TraceDraw draw_state = capture_trace_draw(cmd_list, vertex_count, index_count, 1);
+
+        const bool full_frame_bypass_marker =
+            draw_state.scene_pending &&
+            draw_state.backbuffer &&
+            draw_state.rt_count == 1 &&
+            draw_state.vertex_count == 0 &&
+            draw_state.index_count != 0 &&
+            draw_state.srv_count == 2 &&
+            draw_state.blend_enabled &&
+            draw_state.depth_enabled &&
+            draw_state.depth_write_mask == 0 &&
+            draw_state.rt_width == g_back_buffer_width.load(std::memory_order_relaxed) &&
+            draw_state.rt_height == g_back_buffer_height.load(std::memory_order_relaxed) &&
+            draw_state.dsv_width == draw_state.rt_width &&
+            draw_state.dsv_height == draw_state.rt_height;
+        if (full_frame_bypass_marker)
+        {
+            g_endfield_full_frame_bypass_armed.store(true, std::memory_order_release);
+            g_endfield_full_frame_bypass_this_frame = true;
+            g_endfield_full_frame_bypass_marker_seen = true;
+            g_endfield_full_frame_bypass_release_frames = 0;
+            return;
+        }
+        if (full_frame_bypass_armed || g_endfield_full_frame_bypass_this_frame)
+        {
+            g_endfield_full_frame_bypass_this_frame = true;
+            return;
+        }
+        if (g_skip_reshade_for_scene.load(std::memory_order_acquire))
+            return;
 
         if (g_endfield_early_scene_pending)
         {
@@ -3862,6 +3900,10 @@ void EndfieldSceneStage::SetRuntime(reshade::api::effect_runtime *runtime)
     g_endfield_first_handoff_depth = {};
     g_endfield_scene_copy_target = {};
     g_endfield_scene_copy_depth = 0;
+    g_endfield_full_frame_bypass_armed.store(false, std::memory_order_release);
+    g_endfield_full_frame_bypass_this_frame = false;
+    g_endfield_full_frame_bypass_marker_seen = false;
+    g_endfield_full_frame_bypass_release_frames = 0;
     g_trace_scene_copy_target.store(0, std::memory_order_release);
     g_trace_scene_copy_depth.store(0, std::memory_order_release);
     g_trace_scene_copy_pending.store(false, std::memory_order_release);
@@ -3953,6 +3995,7 @@ void EndfieldSceneStage::OnPresent()
     bool attempted_scene_render = false;
     bool frame_has_scene_geometry = false;
     bool skip_reshade_for_scene = false;
+    bool bypass_reshade_for_full_frame = false;
 
     {
         std::lock_guard<std::mutex> lock(g_state_mutex);
@@ -3962,6 +4005,27 @@ void EndfieldSceneStage::OnPresent()
         g_frame_has_offscreen_scene_target.store(false, std::memory_order_release);
         g_frame_has_non_handoff_scene_geometry.store(false, std::memory_order_release);
         skip_reshade_for_scene = g_skip_reshade_for_scene.exchange(false, std::memory_order_acq_rel);
+        bypass_reshade_for_full_frame = g_endfield_full_frame_bypass_this_frame;
+        const bool was_full_frame_bypass_armed =
+            g_endfield_full_frame_bypass_armed.load(std::memory_order_acquire);
+        if (g_endfield_full_frame_bypass_marker_seen)
+        {
+            g_endfield_full_frame_bypass_release_frames = 0;
+        }
+        else if (was_full_frame_bypass_armed &&
+            g_endfield_full_frame_bypass_release_frames < ENDFIELD_FULL_FRAME_BYPASS_RELEASE_HOLD_FRAMES)
+        {
+            ++g_endfield_full_frame_bypass_release_frames;
+        }
+        const bool keep_full_frame_bypass_armed =
+            g_endfield_full_frame_bypass_marker_seen ||
+            (was_full_frame_bypass_armed &&
+            g_endfield_full_frame_bypass_release_frames < ENDFIELD_FULL_FRAME_BYPASS_RELEASE_HOLD_FRAMES);
+        g_endfield_full_frame_bypass_armed.store(keep_full_frame_bypass_armed, std::memory_order_release);
+        if (!keep_full_frame_bypass_armed)
+            g_endfield_full_frame_bypass_release_frames = 0;
+        g_endfield_full_frame_bypass_this_frame = false;
+        g_endfield_full_frame_bypass_marker_seen = false;
         g_endfield_two_stage_scene = g_endfield_second_handoff_seen_this_frame;
         g_endfield_handoff_seen_this_frame = false;
         g_endfield_second_handoff_seen_this_frame = false;
@@ -4026,7 +4090,32 @@ void EndfieldSceneStage::OnPresent()
     if (!kEndfieldInjectionEnabled)
         return;
 
-    if (!attempted_scene_render && skip_reshade_for_scene)
+    if (!attempted_scene_render && bypass_reshade_for_full_frame)
+    {
+        if (runtime != nullptr && runtime->get_effects_state())
+        {
+            reshade::api::command_queue *const queue = runtime->get_command_queue();
+            reshade::api::command_list *const command_list = queue != nullptr
+                ? queue->get_immediate_command_list()
+                : nullptr;
+            if (command_list != nullptr)
+            {
+                // Consume this frame without binding a target so no ReShade pass
+                // can write into the current UI screen.
+                runtime->render_effects(command_list, {}, {});
+                EndfieldModule::SetFallbackReason("endfield screen: ReShade skipped for full frame");
+            }
+            else
+            {
+                EndfieldModule::SetFallbackReason("endfield screen: ReShade bypass requested but no immediate command list");
+            }
+        }
+        else
+        {
+            EndfieldModule::SetFallbackReason("endfield screen: ReShade skipped for full frame");
+        }
+    }
+    else if (!attempted_scene_render && skip_reshade_for_scene)
     {
         if (runtime != nullptr && runtime->get_effects_state())
         {
@@ -4084,7 +4173,9 @@ void EndfieldSceneStage::OnPresent()
         }
     }
     const uint32_t early_failure_stage = g_endfield_early_failure_stage.load(std::memory_order_relaxed);
-    if (early_failure_stage != 0)
+    if (bypass_reshade_for_full_frame)
+        EndfieldModule::SetFallbackReason("endfield screen: ReShade skipped for full frame");
+    else if (early_failure_stage != 0)
         EndfieldModule::SetFallbackReason(("endfield early stage " + std::to_string(early_failure_stage)).c_str());
 }
 
